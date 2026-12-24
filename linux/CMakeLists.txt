@@ -250,6 +250,11 @@ endif()
 
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(test_panel_resize tests/test_panel_resize.c src/panel/tr_panel_layout.c)
+  target_include_directories(test_panel_resize PRIVATE include src ../shared)
+  target_link_libraries(test_panel_resize PRIVATE m)
+  add_test(NAME test_panel_resize COMMAND test_panel_resize)
+
   add_executable(test_input_xkb
     tests/test_input_xkb.c
     src/input/tr_input_xkb.c

@@ -259,7 +259,7 @@ void tr_panel_relayout(tr_wl_panel_t *p) {
                                                       p->state.server_decorations,
                                                       p->is_hypr_session);
     tr_panel_compute_layout(p->width, p->height, &p->state, &p->layout);
-    double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
+    double max_sc = tr_panel_max_scroll(&p->layout, p->state.peer_count);
     if (p->scroll_y > max_sc) p->scroll_y = max_sc;
     p->dirty = true;
 }
@@ -860,6 +860,7 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         break;
     case TR_HIT_TAB_TAILSCALE:
         if (p->state.share_tab != TR_TAB_TAILSCALE) {
+            p->scroll_y = 0;
             p->state.share_tab = TR_TAB_TAILSCALE;
             if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_TAILSCALE);
             tr_panel_relayout(p);
@@ -867,6 +868,7 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         break;
     case TR_HIT_TAB_DIRECT:
         if (p->state.share_tab != TR_TAB_DIRECT) {
+            p->scroll_y = 0;
             p->state.share_tab = TR_TAB_DIRECT;
             if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_DIRECT);
             tr_panel_relayout(p);
@@ -874,6 +876,7 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         break;
     case TR_HIT_TAB_PUBLIC:
         if (p->state.share_tab != TR_TAB_PUBLIC) {
+            p->scroll_y = 0;
             p->state.share_tab = TR_TAB_PUBLIC;
             if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_PUBLIC);
             tr_panel_relayout(p);

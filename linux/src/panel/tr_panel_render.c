@@ -178,6 +178,11 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
     }
 
     if (st->share_tab == TR_TAB_PUBLIC) {
+        g->save(cr);
+        double top = l->header.y + l->header.h;
+        g->rectangle(cr, l->content_x, top, l->content_w, l->footer.y - top);
+        g->clip(cr);
+        g->translate(cr, 0, -scroll_y);
         /* Connect to Remote Device card */
         tr_panel_draw_text_box(g, cr, "Connect to Remote Device",
                                l->content_x + (double)TR_OUTER_MARGIN + 2.0, l->share_title_y,
@@ -310,6 +315,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                                     pub_copied ? "Copied" : "Copy Info",
                                     false, hovered.kind == TR_HIT_PUBLIC_COPY,
                                     pressed.kind == TR_HIT_PUBLIC_COPY, &f_pbtn, pal);
+        g->restore(cr);
         goto render_footer;
     }
 
@@ -607,7 +613,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
         }
 
         /* Subtle overlay scroll indicator if list overflows */
-        double max_sc = tr_panel_max_peers_scroll(l, st->peer_count);
+        double max_sc = tr_panel_max_scroll(l, st->peer_count);
         if (max_sc > 0.5) {
             double total_h = (double)st->peer_count * (double)TR_PEER_ROW_H;
             double thumb_h = (l->peers_card.h / total_h) * (l->peers_card.h - 12.0);

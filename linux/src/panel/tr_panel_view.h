@@ -340,7 +340,7 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
 tr_rect_t tr_panel_peer_row_rect(const tr_layout_t *l, size_t idx, double scroll_y);
 tr_rect_t tr_panel_peer_action_btn_rect(const tr_rect_t *row);
 tr_rect_t tr_panel_peer_name_hit_rect(const tr_rect_t *row, const tr_rect_t *btn);
-double tr_panel_max_peers_scroll(const tr_layout_t *l, size_t peer_count);
+double tr_panel_max_scroll(const tr_layout_t *l, size_t peer_count);
 tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
                            double scroll_y, double x, double y);
 

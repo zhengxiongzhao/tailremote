@@ -88,8 +88,7 @@ final class MainWindowController: NSObject {
             win.isMovableByWindowBackground = true
             win.isReleasedWhenClosed = false
             win.setContentSize(NSSize(width: HubTheme.windowWidth, height: HubTheme.initialHeight))
-            win.contentMinSize = NSSize(width: HubTheme.windowWidth, height: HubTheme.minHeight)
-            win.contentMaxSize = NSSize(width: HubTheme.windowWidth, height: HubTheme.maxManualHeight)
+            win.contentMinSize = NSSize(width: HubTheme.minWidth, height: HubTheme.minHeight)
             win.center()
             let nc = NotificationCenter.default
             nc.addObserver(self, selector: #selector(windowDidResize(_:)), name: NSWindow.didResizeNotification, object: win)
@@ -150,7 +149,7 @@ final class MainWindowController: NSObject {
         let maxAutoHeight = min(HubTheme.maxAutoHeight, max(HubTheme.initialHeight, screenCap))
         let clamped = min(max(ceil(desiredContentHeight), HubTheme.minHeight), maxAutoHeight)
         let currentContentHeight = window.contentRect(forFrameRect: window.frame).height
-        if userResized && clamped < currentContentHeight { return }
+        if userResized || window.inLiveResize { return }
         guard abs(clamped - currentContentHeight) >= 2, abs(clamped - lastTargetHeight) >= 1 else { return }
         lastTargetHeight = clamped
 

@@ -42,6 +42,15 @@ int tr_panel_cursor_applied_scale(uint32_t img_w, uint32_t img_h, int desired_sc
     return 1;
 }
 
+static uint32_t resize_edge(const tr_wl_panel_t *p) {
+    if (p->state.server_decorations || p->compositor_sized) return 0;
+    uint32_t edge = p->ptr_y < 6 ? XDG_TOPLEVEL_RESIZE_EDGE_TOP :
+                    p->ptr_y >= p->height - 6 ? XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM : 0;
+    if (p->ptr_x < 6) edge |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+    else if (p->ptr_x >= p->width - 6) edge |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+    return edge;
+}
+
 static void update_cursor_shape(tr_wl_panel_t *p, bool pointer_hand) {
     if (!p->pointer || !p->gfx.has_wlcursor || !p->cursor_surface) {
         return;
@@ -58,11 +67,19 @@ static void update_cursor_shape(tr_wl_panel_t *p, bool pointer_hand) {
         }
     }
     if (!p->cursor_theme) return;
-    if (!scale_changed && p->cursor_is_pointer == pointer_hand) {
+    uint32_t edge = resize_edge(p);
+    if (!scale_changed && p->cursor_edge == edge && p->cursor_is_pointer == pointer_hand) {
         return;
     }
     p->cursor_is_pointer = pointer_hand;
+    p->cursor_edge = edge;
     const char *name = pointer_hand ? "pointer" : "default";
+    switch (edge) {
+    case XDG_TOPLEVEL_RESIZE_EDGE_LEFT: case XDG_TOPLEVEL_RESIZE_EDGE_RIGHT: name = "ew-resize"; break;
+    case XDG_TOPLEVEL_RESIZE_EDGE_TOP: case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM: name = "ns-resize"; break;
+    case XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT: case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT: name = "nwse-resize"; break;
+    case XDG_TOPLEVEL_RESIZE_EDGE_TOP_RIGHT: case XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_LEFT: name = "nesw-resize"; break;
+    }
     struct wl_cursor *cur = p->gfx.wl_cursor_theme_get_cursor(p->cursor_theme, name);
     if (!cur && pointer_hand) {
         cur = p->gfx.wl_cursor_theme_get_cursor(p->cursor_theme, "hand2");
@@ -249,10 +266,9 @@ void tr_panel_sync_size_limits(tr_wl_panel_t *p) {
     p->pref_w = pw;
     p->pref_h = ph;
     if (p->xdg_toplevel) {
-        xdg_toplevel_set_min_size(p->xdg_toplevel, pw, ph);
-        xdg_toplevel_set_max_size(p->xdg_toplevel, pw, ph);
+        xdg_toplevel_set_min_size(p->xdg_toplevel, TR_PANEL_MIN_W, TR_PANEL_MIN_H);
     }
-    if (!p->compositor_sized) {
+    if (!p->compositor_sized && !p->user_resized) {
         p->width = pw;
         p->height = ph;
     }
@@ -291,8 +307,8 @@ static void on_xdg_toplevel_configure(void *data, struct xdg_toplevel *toplevel,
         if (height > 0) {
             nh = (height < TR_PANEL_MIN_H) ? TR_PANEL_MIN_H : (height > 4096 ? 4096 : height);
         }
-        p->compositor_sized = toplevel_states_constrained(states) ||
-                              (width > TR_PANEL_MAX_W || height > TR_PANEL_MAX_H);
+        p->compositor_sized = toplevel_states_constrained(states);
+        if (!p->compositor_sized && (nw != p->width || nh != p->height)) p->user_resized = true;
         if (nw != p->width || nh != p->height || p->compositor_sized != was_cs) {
             p->width = nw;
             p->height = nh;
@@ -300,7 +316,7 @@ static void on_xdg_toplevel_configure(void *data, struct xdg_toplevel *toplevel,
         }
     } else {
         p->compositor_sized = false;
-        if (p->pref_w > 0 && p->pref_h > 0 &&
+        if ((!p->user_resized || was_cs) && p->pref_w > 0 && p->pref_h > 0 &&
             (p->width != p->pref_w || p->height != p->pref_h || was_cs)) {
             p->width = p->pref_w;
             p->height = p->pref_h;
@@ -420,7 +436,7 @@ static void on_pointer_motion(void *data, struct wl_pointer *pointer, uint32_t t
     p->ptr_x = wl_fixed_to_double(sx) - (double)p->state.shadow_pad;
     p->ptr_y = wl_fixed_to_double(sy) - (double)p->state.shadow_pad;
     tr_hit_t nh = tr_panel_hit_test(&p->layout, &p->state, p->scroll_y, p->ptr_x, p->ptr_y);
-    if (!hit_equal(nh, p->hovered)) {
+    if (!hit_equal(nh, p->hovered) || p->cursor_edge != resize_edge(p)) {
         p->hovered = nh;
         update_cursor_shape(p, hit_is_interactive(nh));
         p->dirty = true;
@@ -447,6 +463,11 @@ static void on_pointer_button(void *data, struct wl_pointer *pointer, uint32_t s
 
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
         tr_hit_t h = tr_panel_hit_test(&p->layout, &p->state, p->scroll_y, p->ptr_x, p->ptr_y);
+        uint32_t edge = resize_edge(p);
+        if (edge && p->xdg_toplevel && p->seat) {
+            xdg_toplevel_resize(p->xdg_toplevel, p->seat, serial, edge);
+            return;
+        }
         if (h.kind == TR_HIT_HEADER_DRAG && p->xdg_toplevel && p->seat) {
             xdg_toplevel_move(p->xdg_toplevel, p->seat, serial);
             return;
@@ -470,7 +491,7 @@ static void on_pointer_axis(void *data, struct wl_pointer *pointer, uint32_t tim
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
     if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
     double delta = wl_fixed_to_double(value) * 2.2;
-    double max_sc = tr_panel_max_peers_scroll(&p->layout, p->state.peer_count);
+    double max_sc = tr_panel_max_scroll(&p->layout, p->state.peer_count);
     double ns = p->scroll_y + delta;
     if (ns < 0.0) ns = 0.0;
     if (ns > max_sc) ns = max_sc;
@@ -698,6 +719,8 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
             p->state.focus = (p->state.focus == TR_FOCUS_PUBLIC_PASSWORD)
                                  ? TR_FOCUS_PUBLIC_REMOTE_ID
                                  : (tr_panel_focus_t)(p->state.focus + 1);
+            p->scroll_y = p->state.focus <= TR_FOCUS_PUBLIC_ACCESS ? 0 :
+                          tr_panel_max_scroll(&p->layout, p->state.peer_count);
             p->dirty = true;
             return;
         }

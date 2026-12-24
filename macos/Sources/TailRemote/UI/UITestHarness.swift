@@ -46,9 +46,9 @@ enum UITestHarness {
         return z ^ (z >> 31)
     }
 
-    private static func resize(_ win: HubWindow, height raw: CGFloat) {
-        let clamped = min(max(raw, HubTheme.minHeight), HubTheme.maxManualHeight)
-        let size = win.frameRect(forContentRect: NSRect(x: 0, y: 0, width: HubTheme.windowWidth, height: clamped)).size
+    private static func resize(_ win: HubWindow, height raw: CGFloat, width: CGFloat = HubTheme.windowWidth) {
+        let clamped = max(raw, HubTheme.minHeight)
+        let size = win.frameRect(forContentRect: NSRect(x: 0, y: 0, width: width, height: clamped)).size
         var f = win.frame
         f.origin.y += f.size.height - size.height
         f.size = size
@@ -61,8 +61,8 @@ enum UITestHarness {
         check(win.contentView != nil, tag)
         let cs = win.contentRect(forFrameRect: win.frame).size
         let details = "\(tag) content=\(Int(cs.width))x\(Int(cs.height)) frame=\(win.frame)"
-        check(cs.width >= HubTheme.windowWidth - 1 && cs.width <= HubTheme.windowWidth + 1, details)
-        check(cs.height >= HubTheme.minHeight - 1 && cs.height <= HubTheme.maxManualHeight + 1, details)
+        check(cs.width >= HubTheme.minWidth - 1, details)
+        check(cs.height >= HubTheme.minHeight - 1, details)
     }
 
     private static func makePeers() -> [DesktopPeer] {
@@ -138,7 +138,7 @@ enum UITestHarness {
             "smoke-main-menu-quit"
         )
 
-        for h: CGFloat in [HubTheme.minHeight, 520, HubTheme.maxManualHeight, 300, 820] {
+        for h: CGFloat in [HubTheme.minHeight, 520, 680, 300, 820] {
             resize(win, height: h)
             checkInvariants(win, "smoke-resize")
         }
@@ -154,6 +154,12 @@ enum UITestHarness {
         check(vc.publicTabBtn.control.accessibilityPerformPress(), "smoke-tab-public-no-perms")
         win.layoutIfNeeded()
         check(model.shareTab == .publicServer && !vc.shareCard.isHidden && !vc.publicCard.view.isHidden, "smoke-public-visible-without-perms")
+        check(win.contentMaxSize.width >= 800 && win.contentMaxSize.height >= 800, "smoke-size-limits")
+        resize(win, height: 720, width: 800)
+        let wideID = vc.remoteID.frame.width
+        resize(win, height: HubTheme.minHeight, width: HubTheme.minWidth)
+        check(wideID > vc.remoteID.frame.width + 200, "smoke-public-flexible-width")
+        resize(win, height: 540)
         check(vc.remoteID.window === win && vc.remoteID.frame.width > 100, "smoke-viewer-visible")
         check(vc.accessPassword.window === win && vc.accessPassword.frame.width > 100, "smoke-access-visible")
         for field in [vc.remoteID, vc.accessPassword, vc.publicCard.serverURLField] {

@@ -242,12 +242,9 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     l->width = w;
     l->height = h;
 
-    double content_w = (w > TR_PANEL_MAX_W) ? (double)TR_PANEL_MAX_W : (double)w;
-    double content_h = (h > TR_PANEL_MAX_H) ? (double)TR_PANEL_MAX_H : (double)h;
-    double ox = floor(((double)w - content_w) * 0.5);
-    double oy = floor(((double)h - content_h) * 0.5);
-    if (ox < 0.0) ox = 0.0;
-    if (oy < 0.0) oy = 0.0;
+    double content_w = w;
+    double content_h = h;
+    const double ox = 0, oy = 0;
     l->content_x = ox;
     l->content_y = oy;
     l->content_w = content_w;
@@ -465,7 +462,11 @@ tr_rect_t tr_panel_peer_name_hit_rect(const tr_rect_t *row, const tr_rect_t *btn
     return r;
 }
 
-double tr_panel_max_peers_scroll(const tr_layout_t *l, size_t peer_count) {
+double tr_panel_max_scroll(const tr_layout_t *l, size_t peer_count) {
+    if (l->public_connect_card.h > 0) {
+        double overflow = l->share_card.y + l->share_card.h + 14.0 - l->footer.y;
+        return overflow > 0 ? overflow : 0;
+    }
     double content_h = (double)peer_count * (double)TR_PEER_ROW_H + 2.0 * (double)TR_PEERS_PAD_Y;
     double avail_h = l->peers_card.h;
     return (content_h > avail_h) ? (content_h - avail_h) : 0.0;
@@ -555,7 +556,8 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
                 return h;
             }
         }
-    } else {
+    } else if (y >= l->header.y + l->header.h && y < l->footer.y) {
+        y += scroll_y;
         if (rect_contains(l->public_access_box, x, y)) return (tr_hit_t){TR_HIT_PUBLIC_ACCESS, -1};
         if (rect_contains(l->public_next, x, y)) return (tr_hit_t){TR_HIT_PUBLIC_NEXT, -1};
         for (int i = 0; i < TR_PUBLIC_PAGE && i + st->public_offset < st->public_peer_count; i++)
@@ -596,6 +598,7 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
             h.kind = TR_HIT_PUBLIC_COPY;
             return h;
         }
+        return h;
     }
 
     if (rect_contains(l->footer_version, x, y)) {

@@ -51,6 +51,7 @@ typedef struct {
     uint32_t pointer_enter_serial;
     int cursor_scale;
     bool cursor_is_pointer;
+    uint32_t cursor_edge;
 
     tr_output_info_t outputs[8];
     size_t output_count;
@@ -63,6 +64,7 @@ typedef struct {
     int pref_w;
     int pref_h;
     bool compositor_sized;
+    bool user_resized;
     bool is_hypr_session;
     bool configured;
     bool running;

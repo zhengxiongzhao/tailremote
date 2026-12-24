@@ -7,7 +7,7 @@ enum HubTheme {
     static let initialHeight: CGFloat = 420
     static let minHeight: CGFloat = 400
     static let maxAutoHeight: CGFloat = 620
-    static let maxManualHeight: CGFloat = 680
+    static let minWidth: CGFloat = 460
     static let titlebarHeight: CGFloat = 44
 
     static let successGreen = NSColor(srgbRed: 0.11, green: 0.66, blue: 0.33, alpha: 1.0)
