@@ -1,5 +1,6 @@
 #include "tr_panel_peer_actions.h"
 #include "host/tr_update.h"
+#include "tr_proc.h"
 #include "util/tr_hypr.h"
 enum {
     TR_CLIP_OP_NONE = 0,
@@ -8,6 +9,7 @@ enum {
     TR_CLIP_OP_PEER_URL = 3,
     TR_CLIP_OP_AI_COPY = 4,
     TR_CLIP_OP_AI_TERM = 5,
+    TR_CLIP_OP_PUBLIC_INFO = 6,
     TR_CLIP_TIMEOUT_MS = 2000,
 };
 
@@ -106,6 +108,9 @@ static void panel_apply_clip_result(tr_wl_panel_t *p, int kind, uint32_t gen,
         p->dirty = true;
     } else if (kind == TR_CLIP_OP_DIRECT_URL) {
         p->state.direct_copied_until_ms = now + 1600;
+        p->dirty = true;
+    } else if (kind == TR_CLIP_OP_PUBLIC_INFO) {
+        p->state.public_copied_until_ms = now + 1600;
         p->dirty = true;
     } else if (kind == TR_CLIP_OP_PEER_URL) {
         if (peer_id && peer_id[0]) {
@@ -562,10 +567,250 @@ static void action_peer_copy_url(tr_wl_panel_t *p, int idx) {
     }
 }
 
+typedef struct {
+    tr_wl_panel_t *panel;
+    bool enable;
+    tr_public_settings_t cfg;
+} tr_public_job_t;
+
+static bool run_systemctl_user(const char *op, const char *unit) {
+    if (!tr_proc_find_in_path("systemctl")) return false;
+    const char *argv[] = { "systemctl", "--user", op, unit, NULL };
+    char *out = NULL;
+    int code = -1;
+    int rc = tr_proc_capture(argv, 4000, 256, false, &out, NULL, &code);
+    free(out);
+    return rc == 0 && code == 0;
+}
+
+static bool run_systemctl_user_enable_now(bool enable, const char *unit) {
+    if (!tr_proc_find_in_path("systemctl")) return false;
+    const char *argv[] = { "systemctl", "--user", enable ? "enable" : "disable", "--now", unit, NULL };
+    char *out = NULL;
+    int code = -1;
+    int rc = tr_proc_capture(argv, 5000, 256, false, &out, NULL, &code);
+    free(out);
+    return rc == 0 && code == 0;
+}
+
+static void *public_worker_main(void *arg) {
+    tr_public_job_t *job = (tr_public_job_t *)arg;
+    tr_wl_panel_t *p = job->panel;
+    bool ok = true;
+    char toast[96] = {0};
+
+    if (job->enable) {
+        if (!tr_settings_save_public(&job->cfg)) {
+            ok = false;
+            snprintf(toast, sizeof(toast), "Failed to save public.env");
+        } else {
+            (void)run_systemctl_user_enable_now(true, "tailremote-host.service");
+            if (!run_systemctl_user_enable_now(true, "tailremote-public.service") ||
+                !run_systemctl_user("restart", "tailremote-public.service")) {
+                ok = false;
+                snprintf(toast, sizeof(toast), "Saved config; failed to start tailremote-public.service");
+            } else {
+                snprintf(toast, sizeof(toast), "Public server connected");
+            }
+        }
+    } else {
+        if (!run_systemctl_user_enable_now(false, "tailremote-public.service")) {
+            ok = false;
+            snprintf(toast, sizeof(toast), "Failed to stop tailremote-public.service");
+        } else {
+            snprintf(toast, sizeof(toast), "Public server stopped");
+        }
+    }
+
+    if (p->public_mu_init) {
+        pthread_mutex_lock(&p->public_mu);
+        p->public_ok = ok;
+        snprintf(p->public_toast, sizeof(p->public_toast), "%s", toast);
+        p->public_done = true;
+        pthread_mutex_unlock(&p->public_mu);
+    }
+    if (p->wake_evfd >= 0) {
+        uint64_t one = 1;
+        ssize_t wr = write(p->wake_evfd, &one, sizeof(one));
+        (void)wr;
+    }
+    free(job);
+    return NULL;
+}
+
+void tr_panel_poll_public_result(tr_wl_panel_t *p) {
+    if (!p || !p->public_thread_active || !p->public_mu_init) return;
+    bool done = false;
+    bool ok = false;
+    bool target = false;
+    char toast[96] = {0};
+    pthread_mutex_lock(&p->public_mu);
+    if (p->public_done) {
+        done = true;
+        ok = p->public_ok;
+        target = p->public_target_enabled;
+        snprintf(toast, sizeof(toast), "%s", p->public_toast);
+        p->public_done = false;
+    }
+    pthread_mutex_unlock(&p->public_mu);
+    if (!done) return;
+
+    pthread_join(p->public_thread, NULL);
+    p->public_thread_active = false;
+    if (ok) {
+        p->state.public_enabled = target;
+        p->state.public_status = target ? TR_PUBLIC_ONLINE : TR_PUBLIC_STOPPED;
+        p->state.public_error[0] = '\0';
+        p->state.public_dirty = false;
+        tr_panel_invalidate_refresh(p);
+        tr_panel_start_refresh_async(p);
+    } else {
+        p->state.public_status = TR_PUBLIC_ERROR;
+        snprintf(p->state.public_error, sizeof(p->state.public_error), "%s",
+                 toast[0] ? toast : "Public server error");
+    }
+    if (toast[0]) tr_panel_show_toast(p, toast, 2200);
+    tr_panel_relayout(p);
+}
+
+void tr_panel_cleanup_public(tr_wl_panel_t *p) {
+    if (!p) return;
+    if (p->public_thread_active) {
+        pthread_join(p->public_thread, NULL);
+        p->public_thread_active = false;
+    }
+    if (p->public_mu_init) {
+        pthread_mutex_destroy(&p->public_mu);
+        p->public_mu_init = false;
+    }
+}
+
+static bool is_valid_server_url(const char *url) {
+    if (!url) return false;
+    size_t prefix = 0;
+    if (strncmp(url, "https://", 8) == 0) prefix = 8;
+    else if (strncmp(url, "http://", 7) == 0) prefix = 7;
+    else return false;
+    size_t len = strlen(url);
+    if (len <= prefix) return false;
+    for (size_t i = prefix; i < len; ++i) {
+        unsigned char c = (unsigned char)url[i];
+        if (c <= 0x20 || c == 0x7f) return false;
+    }
+    return true;
+}
+
+static void action_public_apply(tr_wl_panel_t *p, bool enable) {
+    if (enable && !is_valid_server_url(p->state.public_server_url)) {
+        tr_panel_show_toast(p, "Enter a valid http:// or https:// Server URL", 2400);
+        p->state.focus = TR_FOCUS_PUBLIC_SERVER_URL;
+        p->dirty = true;
+        return;
+    }
+    if (p->cfg.fuzz_steps > 0) {
+        p->state.public_enabled = enable;
+        p->state.public_status = enable ? TR_PUBLIC_ONLINE : TR_PUBLIC_STOPPED;
+        p->state.public_dirty = false;
+        tr_panel_relayout(p);
+        return;
+    }
+    if (p->public_thread_active || !p->public_mu_init) return;
+
+    tr_public_job_t *job = (tr_public_job_t *)calloc(1, sizeof(*job));
+    if (!job) return;
+    job->panel = p;
+    job->enable = enable;
+    snprintf(job->cfg.server_url, sizeof(job->cfg.server_url), "%s", p->state.public_server_url);
+    snprintf(job->cfg.server_key, sizeof(job->cfg.server_key), "%s", p->state.public_server_key);
+    snprintf(job->cfg.password, sizeof(job->cfg.password), "%s", p->state.public_password);
+    job->cfg.insecure_tls = p->state.public_insecure_tls;
+
+    pthread_mutex_lock(&p->public_mu);
+    p->public_done = false;
+    p->public_ok = false;
+    p->public_target_enabled = enable;
+    p->public_toast[0] = '\0';
+    pthread_mutex_unlock(&p->public_mu);
+
+    if (pthread_create(&p->public_thread, NULL, public_worker_main, job) == 0) {
+        p->public_thread_active = true;
+        p->state.public_enabled = enable;
+        p->state.public_status = enable ? TR_PUBLIC_CONNECTING : TR_PUBLIC_STOPPED;
+        p->dirty = true;
+    } else {
+        free(job);
+        tr_panel_show_toast(p, "Failed to start public server worker", 2000);
+    }
+}
+
+static void action_public_connect_remote(tr_wl_panel_t *p) {
+    if (!is_valid_server_url(p->state.public_server_url)) {
+        tr_panel_show_toast(p, "Configure Server URL first", 2200);
+        p->state.focus = TR_FOCUS_PUBLIC_SERVER_URL;
+        p->dirty = true;
+        return;
+    }
+    char id[16];
+    size_t n = 0;
+    for (const char *s = p->state.public_remote_id; *s; ++s) {
+        if (*s == ' ' || *s == '\t' || *s == '-') continue;
+        if (*s < '0' || *s > '9' || n >= 12) {
+            tr_panel_show_toast(p, "Device ID must be 6-12 digits", 2200);
+            return;
+        }
+        id[n++] = *s;
+    }
+    id[n] = '\0';
+    if (n < 6) {
+        tr_panel_show_toast(p, "Device ID must be 6-12 digits", 2200);
+        p->state.focus = TR_FOCUS_PUBLIC_REMOTE_ID;
+        p->dirty = true;
+        return;
+    }
+    char base[256];
+    snprintf(base, sizeof(base), "%s", p->state.public_server_url);
+    size_t blen = strlen(base);
+    while (blen > 0 && base[blen - 1] == '/') base[--blen] = '\0';
+    char url[300];
+    snprintf(url, sizeof(url), "%s/_login?id=%s", base, id);
+    if (p->cfg.fuzz_steps == 0) {
+        tr_panel_launch_url(url);
+    }
+    tr_panel_show_toast(p, "Opening remote session...", 1800);
+}
+
+static void action_public_copy_info(tr_wl_panel_t *p) {
+    const char *pw = p->state.public_password[0] ? p->state.public_password : p->state.public_device_pw;
+    if (!p->state.public_server_url[0] && !p->state.public_device_id[0]) {
+        tr_panel_show_toast(p, "No public server info to copy", 1800);
+        return;
+    }
+    char info[512];
+    snprintf(info, sizeof(info), "Server: %s\nDevice ID: %s\nPassword: %s",
+             p->state.public_server_url[0] ? p->state.public_server_url : "-",
+             p->state.public_device_id[0] ? p->state.public_device_id : "-",
+             pw[0] ? pw : "-");
+    pid_t pid = tr_omarchy_copy_text_spawn(info);
+    if (pid > 0) {
+        panel_track_clip_copy(p, pid, TR_CLIP_OP_PUBLIC_INFO, 0, NULL);
+    } else {
+        tr_panel_show_toast(p, "Install wl-clipboard to copy", 2200);
+    }
+}
+
 void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     if (p->state.port_editing && hit.kind != TR_HIT_DIRECT_PORT) {
         p->state.port_editing = false;
         p->state.port_err = false;
+        p->dirty = true;
+    }
+    if (p->state.focus != TR_FOCUS_NONE &&
+        hit.kind != TR_HIT_PUBLIC_REMOTE_ID &&
+        hit.kind != TR_HIT_PUBLIC_SERVER_URL &&
+        hit.kind != TR_HIT_PUBLIC_SERVER_KEY &&
+        hit.kind != TR_HIT_PUBLIC_PASSWORD) {
+        p->state.focus = TR_FOCUS_NONE;
+        p->state.focus_select_all = false;
         p->dirty = true;
     }
     switch (hit.kind) {
@@ -575,16 +820,60 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     case TR_HIT_TAB_TAILSCALE:
         if (p->state.share_tab != TR_TAB_TAILSCALE) {
             p->state.share_tab = TR_TAB_TAILSCALE;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab_is_direct(false);
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_TAILSCALE);
             tr_panel_relayout(p);
         }
         break;
     case TR_HIT_TAB_DIRECT:
         if (p->state.share_tab != TR_TAB_DIRECT) {
             p->state.share_tab = TR_TAB_DIRECT;
-            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab_is_direct(true);
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_DIRECT);
             tr_panel_relayout(p);
         }
+        break;
+    case TR_HIT_TAB_PUBLIC:
+        if (p->state.share_tab != TR_TAB_PUBLIC) {
+            p->state.share_tab = TR_TAB_PUBLIC;
+            if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_PUBLIC);
+            tr_panel_relayout(p);
+        }
+        break;
+    case TR_HIT_PUBLIC_REMOTE_ID:
+        p->state.focus = TR_FOCUS_PUBLIC_REMOTE_ID;
+        p->state.focus_select_all = false;
+        p->dirty = true;
+        break;
+    case TR_HIT_PUBLIC_SERVER_URL:
+        p->state.focus = TR_FOCUS_PUBLIC_SERVER_URL;
+        p->state.focus_select_all = false;
+        p->dirty = true;
+        break;
+    case TR_HIT_PUBLIC_SERVER_KEY:
+        p->state.focus = TR_FOCUS_PUBLIC_SERVER_KEY;
+        p->state.focus_select_all = false;
+        p->dirty = true;
+        break;
+    case TR_HIT_PUBLIC_PASSWORD:
+        p->state.focus = TR_FOCUS_PUBLIC_PASSWORD;
+        p->state.focus_select_all = false;
+        p->dirty = true;
+        break;
+    case TR_HIT_PUBLIC_INSECURE_TLS:
+        p->state.public_insecure_tls = !p->state.public_insecure_tls;
+        p->state.public_dirty = true;
+        p->dirty = true;
+        break;
+    case TR_HIT_PUBLIC_TOGGLE:
+        action_public_apply(p, !p->state.public_enabled);
+        break;
+    case TR_HIT_PUBLIC_SAVE:
+        action_public_apply(p, true);
+        break;
+    case TR_HIT_PUBLIC_COPY:
+        action_public_copy_info(p);
+        break;
+    case TR_HIT_PUBLIC_CONNECT:
+        action_public_connect_remote(p);
         break;
     case TR_HIT_COPY_BTN:
     case TR_HIT_QR_BADGE:

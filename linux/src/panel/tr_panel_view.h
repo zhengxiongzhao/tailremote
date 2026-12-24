@@ -133,6 +133,20 @@ typedef struct {
     void (*wl_cursor_theme_destroy)(struct wl_cursor_theme *theme);
     struct wl_cursor *(*wl_cursor_theme_get_cursor)(struct wl_cursor_theme *theme, const char *name);
     struct wl_buffer *(*wl_cursor_image_get_buffer)(struct wl_cursor_image *image);
+
+    /* libxkbcommon (optional, for full keyboard text input) */
+    void *h_xkb;
+    bool has_xkb;
+    void *(*xkb_context_new)(int flags);
+    void (*xkb_context_unref)(void *ctx);
+    void *(*xkb_keymap_new_from_string)(void *ctx, const char *str, int format, int flags);
+    void (*xkb_keymap_unref)(void *keymap);
+    void *(*xkb_state_new)(void *keymap);
+    void (*xkb_state_unref)(void *state);
+    int (*xkb_state_update_mask)(void *state, uint32_t dep_mods, uint32_t lat_mods,
+                                 uint32_t lock_mods, uint32_t dep_layout,
+                                 uint32_t lat_layout, uint32_t lock_layout);
+    int (*xkb_state_key_get_utf8)(void *state, uint32_t key, char *buf, size_t size);
 } tr_gfx_t;
 
 typedef struct {
@@ -214,6 +228,7 @@ typedef enum {
     TR_HIT_HEADER_DRAG,
     TR_HIT_TAB_TAILSCALE,
     TR_HIT_TAB_DIRECT,
+    TR_HIT_TAB_PUBLIC,
     TR_HIT_CLOSE_BTN,
     TR_HIT_COPY_BTN,
     TR_HIT_AI_FIX,
@@ -224,6 +239,15 @@ typedef enum {
     TR_HIT_DIRECT_COPY,
     TR_HIT_DIRECT_ROTATE,
     TR_HIT_DIRECT_QR,
+    TR_HIT_PUBLIC_REMOTE_ID,
+    TR_HIT_PUBLIC_CONNECT,
+    TR_HIT_PUBLIC_TOGGLE,
+    TR_HIT_PUBLIC_SERVER_URL,
+    TR_HIT_PUBLIC_SERVER_KEY,
+    TR_HIT_PUBLIC_PASSWORD,
+    TR_HIT_PUBLIC_INSECURE_TLS,
+    TR_HIT_PUBLIC_SAVE,
+    TR_HIT_PUBLIC_COPY,
     TR_HIT_FOOTER_VERSION,
     TR_HIT_FOOTER_UPDATE,
     TR_HIT_LAUNCH_LOGIN,
@@ -252,6 +276,7 @@ typedef struct {
     tr_rect_t seg_track;
     tr_rect_t tab_tailscale;
     tr_rect_t tab_direct;
+    tr_rect_t tab_public;
     tr_rect_t close_btn;
 
     double share_title_y;
@@ -266,6 +291,20 @@ typedef struct {
     tr_rect_t direct_copy;
     tr_rect_t direct_rotate;
     tr_rect_t direct_qr;
+    /* Public Server tab controls */
+    tr_rect_t public_connect_card;
+    tr_rect_t public_remote_id_box;
+    tr_rect_t public_connect_btn;
+    double public_server_title_y;
+    tr_rect_t public_toggle;
+    tr_rect_t public_server_box;
+    tr_rect_t public_key_box;
+    tr_rect_t public_password_box;
+    tr_rect_t public_insecure_hit;
+    tr_rect_t public_insecure_box;
+    double public_identity_y;
+    tr_rect_t public_save_btn;
+    tr_rect_t public_copy_btn;
 
     double peers_title_y;
     tr_rect_t peers_card;

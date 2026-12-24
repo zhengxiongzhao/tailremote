@@ -417,6 +417,24 @@ bool tr_omarchy_copy_text(const char *text) {
     return false;
 }
 
+bool tr_omarchy_paste_text(char *out, size_t cap) {
+    if (!out || cap == 0) return false;
+    out[0] = '\0';
+    if (!tr_proc_find_in_path("wl-paste")) return false;
+    const char *argv[] = { "wl-paste", "--no-newline", NULL };
+    char *buf = NULL;
+    size_t len = 0;
+    int exit_code = -1;
+    if (tr_proc_capture(argv, 300, cap - 1, false, &buf, &len, &exit_code) != 0 ||
+        exit_code != 0 || !buf) {
+        free(buf);
+        return false;
+    }
+    snprintf(out, cap, "%s", buf);
+    free(buf);
+    return out[0] != '\0';
+}
+
 static bool build_ai_terminal_argv(const char *prompt, const char *argv[8],
                                    const char **out_cli) {
     const char *cli = find_first_in_path(k_ai_clis);

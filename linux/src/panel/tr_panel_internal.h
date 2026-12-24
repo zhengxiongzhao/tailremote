@@ -76,6 +76,9 @@ typedef struct {
     tr_hit_t hovered;
     tr_hit_t pressed;
     uint32_t kbd_mods;
+    void *xkb_ctx;
+    void *xkb_keymap;
+    void *xkb_state;
 
     /* Live Omarchy theme inotify */
     int inotify_fd;
@@ -143,6 +146,16 @@ typedef struct {
     bool autostart_target;
     bool autostart_ok;
 
+    /* Async Public Server service worker */
+    pthread_t public_thread;
+    pthread_mutex_t public_mu;
+    bool public_mu_init;
+    bool public_thread_active;
+    bool public_done;
+    bool public_ok;
+    bool public_target_enabled;
+    char public_toast[96];
+
     /* Non-blocking wl-copy / AI helper child watchers */
     struct {
         pid_t pid;
@@ -182,6 +195,8 @@ void tr_panel_poll_update_result(tr_wl_panel_t *p);
 void tr_panel_cleanup_update(tr_wl_panel_t *p);
 void tr_panel_poll_autostart_result(tr_wl_panel_t *p);
 void tr_panel_cleanup_autostart(tr_wl_panel_t *p);
+void tr_panel_poll_public_result(tr_wl_panel_t *p);
+void tr_panel_cleanup_public(tr_wl_panel_t *p);
 void tr_panel_action_copy_url(tr_wl_panel_t *p);
 void tr_panel_action_copy_direct_url(tr_wl_panel_t *p);
 void tr_panel_relayout(tr_wl_panel_t *p);
@@ -224,10 +239,14 @@ void tr_panel_fuzz_step(tr_wl_panel_t *p, uint64_t *rng);
 #define TR_KEY_9         10
 #define TR_KEY_0         11
 #define TR_KEY_BACKSPACE 14
+#define TR_KEY_TAB       15
 #define TR_KEY_Q         16
 #define TR_KEY_R         19
+#define TR_KEY_U         22
 #define TR_KEY_ENTER     28
+#define TR_KEY_A         30
 #define TR_KEY_C         46
+#define TR_KEY_V         47
 #define TR_KEY_F5        63
 #define TR_KEY_KP7       71
 #define TR_KEY_KP8       72

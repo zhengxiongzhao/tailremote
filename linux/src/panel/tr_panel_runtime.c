@@ -99,10 +99,26 @@ bool tr_panel_gfx_load(tr_gfx_t *g) {
         g->has_wlcursor = cok;
     }
 
+    /* Optional libxkbcommon for full keyboard text input */
+    g->h_xkb = dlopen("libxkbcommon.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (g->h_xkb) {
+        bool xok = true;
+        xok &= load_sym(g->h_xkb, &g->xkb_context_new, "xkb_context_new");
+        xok &= load_sym(g->h_xkb, &g->xkb_context_unref, "xkb_context_unref");
+        xok &= load_sym(g->h_xkb, &g->xkb_keymap_new_from_string, "xkb_keymap_new_from_string");
+        xok &= load_sym(g->h_xkb, &g->xkb_keymap_unref, "xkb_keymap_unref");
+        xok &= load_sym(g->h_xkb, &g->xkb_state_new, "xkb_state_new");
+        xok &= load_sym(g->h_xkb, &g->xkb_state_unref, "xkb_state_unref");
+        xok &= load_sym(g->h_xkb, &g->xkb_state_update_mask, "xkb_state_update_mask");
+        xok &= load_sym(g->h_xkb, &g->xkb_state_key_get_utf8, "xkb_state_key_get_utf8");
+        g->has_xkb = xok;
+    }
+
     return true;
 }
 
 void tr_panel_gfx_unload(tr_gfx_t *g) {
+    if (g->h_xkb) dlclose(g->h_xkb);
     if (g->h_wlcursor) dlclose(g->h_wlcursor);
     if (g->h_pangocairo) dlclose(g->h_pangocairo);
     if (g->h_pango) dlclose(g->h_pango);
@@ -140,6 +156,7 @@ int tr_panel_render_preview(const tr_panel_config_t *cfg) {
     tr_panel_state_t st;
     tr_panel_populate_preview_state(&st);
     tr_panel_apply_preview_update_sheet(&st, cfg->preview_update_sheet);
+    tr_panel_preferred_size(&st, &w, &h);
     const char *shadow_env = getenv("TAILREMOTE_PREVIEW_SHADOW");
     if (shadow_env && shadow_env[0] && shadow_env[0] != '0') {
         st.shadow_pad = TR_SHADOW_PAD;

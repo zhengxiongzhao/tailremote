@@ -46,6 +46,9 @@ pid_t tr_omarchy_copy_text_spawn(const char *text);
 /* Copy UTF-8 text via wl-copy and wait (with bounded timeout) for exit status 0. */
 bool tr_omarchy_copy_text(const char *text);
 
+/* Read UTF-8 text from Wayland clipboard via wl-paste --no-newline. */
+bool tr_omarchy_paste_text(char *out, size_t cap);
+
 /* Non-blocking variant for UI threads: spawns wl-copy (returning its PID via *out_copy_pid)
  * and launches the interactive AI CLI in terminal without blocking (returning any intermediate
  * helper PID to reap via *out_helper_pid).

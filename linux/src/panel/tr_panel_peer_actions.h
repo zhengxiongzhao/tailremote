@@ -16,3 +16,4 @@
 
 
 void tr_panel_action_peer_click(tr_wl_panel_t *p, int idx);
+void tr_panel_launch_url(const char *url);

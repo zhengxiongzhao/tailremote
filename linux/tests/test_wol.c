@@ -479,6 +479,31 @@ static void test_settings_persistence(void) {
     tr_settings_load_direct(&loaded);
     CHECK(loaded.enabled == true && loaded.port == 8444);
 
+    CHECK(tr_settings_save_share_tab(2));
+    CHECK(tr_settings_load_share_tab() == 2);
+    CHECK(!tr_settings_load_share_tab_is_direct());
+
+    tr_public_settings_t pub_in;
+    memset(&pub_in, 0, sizeof(pub_in));
+    snprintf(pub_in.server_url, sizeof(pub_in.server_url), "https://192.227.221.225/");
+    snprintf(pub_in.server_key, sizeof(pub_in.server_key), "k123");
+    snprintf(pub_in.password, sizeof(pub_in.password), "pw456");
+    pub_in.insecure_tls = true;
+    CHECK(tr_settings_save_public(&pub_in));
+
+    tr_public_settings_t pub_out;
+    tr_settings_load_public(&pub_out);
+    CHECK(strcmp(pub_out.server_url, "https://192.227.221.225") == 0);
+    CHECK(strcmp(pub_out.server_key, "k123") == 0);
+    CHECK(strcmp(pub_out.password, "pw456") == 0);
+    CHECK(pub_out.insecure_tls == true);
+
+    char pub_env[512], pub_env_lock[512];
+    snprintf(pub_env, sizeof(pub_env), "%s/public.env", settings_dir);
+    snprintf(pub_env_lock, sizeof(pub_env_lock), "%s/public.env.lock", settings_dir);
+    unlink(pub_env);
+    unlink(pub_env_lock);
+
     /* Corrupted fractional/overflow port in settings.json falls back to default 7444 */
     const char *bad_port_json = "{\"directNetwork\":{\"enabled\":true,\"port\":4294974740,\"token\":\"abc\"}}";
     CHECK(tr_settings_write_atomic_0600(settings_tmp, bad_port_json, strlen(bad_port_json)));

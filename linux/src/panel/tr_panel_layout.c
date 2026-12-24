@@ -209,6 +209,16 @@ int tr_panel_compute_shadow_pad(bool compositor_sized, bool server_decorations, 
 
 void tr_panel_preferred_size(const tr_panel_state_t *st, int *out_w, int *out_h) {
     int w = TR_PANEL_DEFAULT_W;
+    if (st && st->share_tab == TR_TAB_PUBLIC) {
+        bool has_id = (st->public_device_id[0] != '\0' || st->public_device_pw[0] != '\0');
+        int share_h = has_id ? 283 : 259;
+        int h = 186 + share_h + 14 + TR_FOOTER_H;
+        if (h < TR_PANEL_MIN_H) h = TR_PANEL_MIN_H;
+        if (h > TR_PANEL_MAX_H) h = TR_PANEL_MAX_H;
+        if (out_w) *out_w = w;
+        if (out_h) *out_h = h;
+        return;
+    }
     int share_h = TR_QR_SIZE + 2 * TR_CARD_PAD;
     if (st && st->share_tab == TR_TAB_DIRECT) {
         share_h = st->direct_enabled ? (67 + TR_CARD_PAD + TR_QR_SIZE + TR_CARD_PAD) : 72;
@@ -248,13 +258,16 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
 
     /* 1. Fixed Header (46px): Left status pill | Center segmented tabs | Right close button */
     l->header = (tr_rect_t){ ox, oy, content_w, (double)TR_HEADER_H };
-    double seg_w = 184.0;
+    double seg_w = (content_w < 430.0) ? (content_w - 180.0) : 258.0;
+    if (seg_w < 192.0) seg_w = 192.0;
     double seg_h = 26.0;
     double seg_x = ox + floor((content_w - seg_w) * 0.5);
     double seg_y = oy + 10.0;
     l->seg_track = (tr_rect_t){ seg_x, seg_y, seg_w, seg_h };
-    l->tab_tailscale = (tr_rect_t){ seg_x + 2.0, seg_y + 2.0, 89.0, seg_h - 4.0 };
-    l->tab_direct = (tr_rect_t){ seg_x + 93.0, seg_y + 2.0, 89.0, seg_h - 4.0 };
+    double tab_w = (seg_w - 6.0) / 3.0;
+    l->tab_tailscale = (tr_rect_t){ seg_x + 2.0, seg_y + 2.0, tab_w, seg_h - 4.0 };
+    l->tab_direct = (tr_rect_t){ seg_x + 3.0 + tab_w, seg_y + 2.0, tab_w, seg_h - 4.0 };
+    l->tab_public = (tr_rect_t){ seg_x + 4.0 + 2.0 * tab_w, seg_y + 2.0, tab_w, seg_h - 4.0 };
 
     if (st && st->server_decorations) {
         l->close_btn = (tr_rect_t){ 0.0, 0.0, 0.0, 0.0 };
@@ -267,6 +280,47 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     double share_y = oy + 80.0;
     double pad = (double)TR_CARD_PAD;
     double qr_sz = (double)TR_QR_SIZE;
+    if (st && st->share_tab == TR_TAB_PUBLIC) {
+        l->public_connect_card = (tr_rect_t){ ox + m, share_y, cw, 64.0 };
+        double cbtn_w = 96.0;
+        l->public_connect_btn = (tr_rect_t){
+            l->public_connect_card.x + l->public_connect_card.w - pad - cbtn_w,
+            l->public_connect_card.y + pad,
+            cbtn_w, 32.0
+        };
+        l->public_remote_id_box = (tr_rect_t){
+            l->public_connect_card.x + pad,
+            l->public_connect_card.y + pad,
+            l->public_connect_btn.x - (l->public_connect_card.x + pad) - 10.0,
+            32.0
+        };
+        l->public_server_title_y = l->public_connect_card.y + l->public_connect_card.h + 18.0;
+        double pcard_y = l->public_server_title_y + 24.0;
+        bool has_id = (st->public_device_id[0] != '\0' || st->public_device_pw[0] != '\0');
+        double pcard_h = has_id ? 283.0 : 259.0;
+        l->share_card = (tr_rect_t){ ox + m, pcard_y, cw, pcard_h };
+        l->public_toggle = (tr_rect_t){
+            l->share_card.x + l->share_card.w - pad - 38.0,
+            l->share_card.y + 24.0,
+            38.0, 22.0
+        };
+        double fy = l->share_card.y + 67.0 + 12.0;
+        double fx = l->share_card.x + pad + 82.0 + 8.0;
+        double fw = l->share_card.x + l->share_card.w - pad - fx;
+        if (fw < 120.0) fw = 120.0;
+        l->public_server_box = (tr_rect_t){ fx, fy, fw, 28.0 };
+        l->public_key_box = (tr_rect_t){ fx, fy + 34.0, fw, 28.0 };
+        l->public_password_box = (tr_rect_t){ fx, fy + 68.0, fw, 28.0 };
+        double cy = fy + 104.0;
+        l->public_insecure_hit = (tr_rect_t){ l->share_card.x + pad, cy, 210.0, 22.0 };
+        l->public_insecure_box = (tr_rect_t){ l->share_card.x + pad, cy + 3.5, 15.0, 15.0 };
+        l->public_identity_y = cy + 26.0;
+        double by = has_id ? (l->public_identity_y + 26.0) : (cy + 28.0);
+        l->public_save_btn = (tr_rect_t){ l->share_card.x + pad, by, 136.0, 32.0 };
+        l->public_copy_btn = (tr_rect_t){ l->public_save_btn.x + l->public_save_btn.w + 8.0, by, 110.0, 32.0 };
+        l->footer = (tr_rect_t){ ox, oy + content_h - (double)TR_FOOTER_H, content_w, (double)TR_FOOTER_H };
+        goto layout_footer_controls;
+    }
     double share_h = qr_sz + 2.0 * pad; /* 120px: exact 16px top/bottom/right around 88px QR */
     if (st && st->share_tab == TR_TAB_DIRECT) {
         /* Divider at y + 66.5 (bottom 67.0); QR zone below has exact 16px top/bottom/right around 88px QR */
@@ -335,6 +389,7 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     l->peers_card = (tr_rect_t){ ox + m, peers_y, cw, peers_h };
 
     /* 5. Footer controls: Left version or update pill | Right Launch at Login checkbox */
+layout_footer_controls: ;
     bool has_update = (st && st->update_available && st->update_latest[0]);
     l->footer_version = (tr_rect_t){
         ox + (has_update ? m : (m - 6.0)),
@@ -446,6 +501,10 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         h.kind = TR_HIT_TAB_DIRECT;
         return h;
     }
+    if (rect_contains(l->tab_public, x, y)) {
+        h.kind = TR_HIT_TAB_PUBLIC;
+        return h;
+    }
     if (!st->server_decorations && rect_contains(l->header, x, y)) {
         h.kind = TR_HIT_HEADER_DRAG;
         return h;
@@ -461,7 +520,7 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
             h.kind = TR_HIT_QR_BADGE;
             return h;
         }
-    } else {
+    } else if (st->share_tab == TR_TAB_DIRECT) {
         if (rect_contains(l->direct_toggle, x, y)) {
             h.kind = TR_HIT_DIRECT_TOGGLE;
             return h;
@@ -489,6 +548,43 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
                 return h;
             }
         }
+    } else {
+        if (rect_contains(l->public_remote_id_box, x, y)) {
+            h.kind = TR_HIT_PUBLIC_REMOTE_ID;
+            return h;
+        }
+        if (rect_contains(l->public_connect_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_CONNECT;
+            return h;
+        }
+        if (rect_contains(l->public_toggle, x, y)) {
+            h.kind = TR_HIT_PUBLIC_TOGGLE;
+            return h;
+        }
+        if (rect_contains(l->public_server_box, x, y)) {
+            h.kind = TR_HIT_PUBLIC_SERVER_URL;
+            return h;
+        }
+        if (rect_contains(l->public_key_box, x, y)) {
+            h.kind = TR_HIT_PUBLIC_SERVER_KEY;
+            return h;
+        }
+        if (rect_contains(l->public_password_box, x, y)) {
+            h.kind = TR_HIT_PUBLIC_PASSWORD;
+            return h;
+        }
+        if (rect_contains(l->public_insecure_hit, x, y)) {
+            h.kind = TR_HIT_PUBLIC_INSECURE_TLS;
+            return h;
+        }
+        if (rect_contains(l->public_save_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_SAVE;
+            return h;
+        }
+        if (rect_contains(l->public_copy_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_COPY;
+            return h;
+        }
     }
 
     if (rect_contains(l->footer_version, x, y)) {
@@ -499,6 +595,10 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
     }
     if (rect_contains(l->launch_login_hit, x, y)) {
         h.kind = TR_HIT_LAUNCH_LOGIN;
+        return h;
+    }
+
+    if (st->share_tab == TR_TAB_PUBLIC) {
         return h;
     }
 

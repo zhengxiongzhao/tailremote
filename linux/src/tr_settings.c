@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/file.h>
 #ifdef __linux__
 #include <sys/random.h>
@@ -279,16 +280,18 @@ static void parse_direct_from_doc(const tr_jv_t *root, tr_direct_settings_t *out
     }
 }
 
-static bool parse_share_tab_from_doc(const tr_jv_t *root) {
-    if (!root) return false;
+static int parse_share_tab_from_doc(const tr_jv_t *root) {
+    if (!root) return 0;
     const char *tab = tr_jv_str(tr_jv_get(root, "shareTab"), NULL);
-    return (tab && strcmp(tab, "direct") == 0);
+    if (tab && strcmp(tab, "direct") == 0) return 1;
+    if (tab && strcmp(tab, "public") == 0) return 2;
+    return 0;
 }
 
 static bool write_settings_state_locked(const char *path,
                                         const tr_direct_settings_t *dn,
                                         bool write_direct,
-                                        bool share_tab_direct) {
+                                        int share_tab) {
     tr_jb_t jb;
     tr_jb_init(&jb, 256);
     tr_jb_obj_begin(&jb);
@@ -299,7 +302,8 @@ static bool write_settings_state_locked(const char *path,
         tr_jb_kv_str(&jb, "token", dn->token);
         tr_jb_obj_end(&jb);
     }
-    tr_jb_kv_str(&jb, "shareTab", share_tab_direct ? "direct" : "tailscale");
+    const char *tab_str = (share_tab == 1) ? "direct" : (share_tab == 2) ? "public" : "tailscale";
+    tr_jb_kv_str(&jb, "shareTab", tab_str);
     tr_jb_obj_end(&jb);
 
     size_t len = 0;
@@ -331,37 +335,45 @@ bool tr_settings_save_direct(const tr_direct_settings_t *cfg) {
     int lock_fd = tr_settings_lock_acquire(path);
     if (lock_fd < 0) return false;
     tr_jv_t *root = read_settings_doc();
-    bool share_tab_direct = parse_share_tab_from_doc(root);
+    int share_tab = parse_share_tab_from_doc(root);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, cfg, true, share_tab_direct);
+    bool ok = write_settings_state_locked(path, cfg, true, share_tab);
     tr_settings_lock_release(lock_fd);
     return ok;
 }
 
-bool tr_settings_load_share_tab_is_direct(void) {
+int tr_settings_load_share_tab(void) {
     tr_jv_t *root = read_settings_doc();
-    bool is_direct = parse_share_tab_from_doc(root);
+    int tab = parse_share_tab_from_doc(root);
     tr_json_free(root);
-    return is_direct;
+    return tab;
 }
 
-bool tr_settings_local_key_path(char *out, size_t cap) {
+bool tr_settings_load_share_tab_is_direct(void) {
+    return tr_settings_load_share_tab() == 1;
+}
+
+static bool settings_sibling_path(const char *filename, char *out, size_t cap) {
     if (!out || cap == 0) return false;
     const char *override = getenv("TAILREMOTE_SETTINGS_PATH");
     if (override && override[0]) {
         const char *slash = strrchr(override, '/');
         if (slash && slash != override) {
             size_t dir_len = (size_t)(slash - override);
-            int n = snprintf(out, cap, "%.*s/local.key", (int)dir_len, override);
+            int n = snprintf(out, cap, "%.*s/%s", (int)dir_len, override, filename);
             return n > 0 && (size_t)n < cap;
         }
-        int n = snprintf(out, cap, "local.key");
+        int n = snprintf(out, cap, "%s", filename);
         return n > 0 && (size_t)n < cap;
     }
     char dir[PATH_MAX];
     if (!tr_settings_config_dir(dir, sizeof(dir))) return false;
-    int n = snprintf(out, cap, "%s/local.key", dir);
+    int n = snprintf(out, cap, "%s/%s", dir, filename);
     return n > 0 && (size_t)n < cap;
+}
+
+bool tr_settings_local_key_path(char *out, size_t cap) {
+    return settings_sibling_path("local.key", out, cap);
 }
 
 bool tr_settings_is_valid_local_key(const char *key) {
@@ -455,7 +467,7 @@ void tr_settings_remove_local_key(const char *expected_key) {
     tr_settings_lock_release(lock_fd);
 }
 
-bool tr_settings_save_share_tab_is_direct(bool is_direct) {
+bool tr_settings_save_share_tab(int tab) {
     char path[PATH_MAX];
     if (!tr_settings_path(path, sizeof(path))) return false;
     int lock_fd = tr_settings_lock_acquire(path);
@@ -464,7 +476,114 @@ bool tr_settings_save_share_tab_is_direct(bool is_direct) {
     tr_direct_settings_t dn;
     parse_direct_from_doc(root, &dn);
     tr_json_free(root);
-    bool ok = write_settings_state_locked(path, &dn, dn.has_enabled, is_direct);
+    bool ok = write_settings_state_locked(path, &dn, dn.has_enabled, tab);
     tr_settings_lock_release(lock_fd);
+    return ok;
+}
+
+bool tr_settings_save_share_tab_is_direct(bool is_direct) {
+    return tr_settings_save_share_tab(is_direct ? 1 : 0);
+}
+
+static void trim_env_value(char *p) {
+    size_t len = strlen(p);
+    while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) {
+        p[--len] = '\0';
+    }
+    if (len >= 2 && ((p[0] == '"' && p[len - 1] == '"') || (p[0] == '\'' && p[len - 1] == '\''))) {
+        memmove(p, p + 1, len - 2);
+        p[len - 2] = '\0';
+    }
+}
+
+void tr_settings_load_public(tr_public_settings_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    char path[PATH_MAX];
+    if (!settings_sibling_path("public.env", path, sizeof(path))) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '#' || *p == '\0' || *p == '\n') continue;
+        if (strncmp(p, "TR_SERVER=", 10) == 0) {
+            p += 10;
+            trim_env_value(p);
+            snprintf(out->server_url, sizeof(out->server_url), "%s", p);
+        } else if (strncmp(p, "TR_SERVER_KEY=", 14) == 0) {
+            p += 14;
+            trim_env_value(p);
+            snprintf(out->server_key, sizeof(out->server_key), "%s", p);
+        } else if (strncmp(p, "TR_PASSWORD=", 12) == 0) {
+            p += 12;
+            trim_env_value(p);
+            snprintf(out->password, sizeof(out->password), "%s", p);
+        } else if (strncmp(p, "TR_INSECURE_TLS=", 16) == 0) {
+            p += 16;
+            trim_env_value(p);
+            out->insecure_tls = (strcmp(p, "1") == 0 || strcasecmp(p, "true") == 0);
+        }
+    }
+    fclose(f);
+}
+
+static void sanitize_env_line_val(const char *src, char *dst, size_t cap) {
+    size_t j = 0;
+    if (!src || !dst || cap == 0) return;
+    for (size_t i = 0; src[i] && j + 1 < cap; ++i) {
+        unsigned char c = (unsigned char)src[i];
+        if (c < 0x20 || c == 0x7f) continue;
+        dst[j++] = (char)c;
+    }
+    dst[j] = '\0';
+}
+
+bool tr_settings_save_public(const tr_public_settings_t *cfg) {
+    if (!cfg) return false;
+    char path[PATH_MAX];
+    if (!settings_sibling_path("public.env", path, sizeof(path))) return false;
+    int lock_fd = tr_settings_lock_acquire(path);
+    if (lock_fd < 0) return false;
+
+    char url[256], key[128], pw[128];
+    sanitize_env_line_val(cfg->server_url, url, sizeof(url));
+    sanitize_env_line_val(cfg->server_key, key, sizeof(key));
+    sanitize_env_line_val(cfg->password, pw, sizeof(pw));
+    size_t ulen = strlen(url);
+    while (ulen > 0 && url[ulen - 1] == '/') url[--ulen] = '\0';
+
+    char buf[768];
+    int n = snprintf(buf, sizeof(buf),
+                     "TR_SERVER=%s\nTR_SERVER_KEY=%s\n%s%s%sTR_INSECURE_TLS=%s\n",
+                     url, key,
+                     pw[0] ? "TR_PASSWORD=" : "", pw[0] ? pw : "", pw[0] ? "\n" : "",
+                     cfg->insecure_tls ? "1" : "0");
+    bool ok = (n > 0 && (size_t)n < sizeof(buf)) &&
+              tr_settings_write_atomic_0600(path, buf, (size_t)n);
+    tr_settings_lock_release(lock_fd);
+    return ok;
+}
+
+bool tr_settings_load_public_identity(char *id_out, size_t id_cap, char *pw_out, size_t pw_cap) {
+    if (id_out && id_cap > 0) id_out[0] = '\0';
+    if (pw_out && pw_cap > 0) pw_out[0] = '\0';
+    char path[PATH_MAX];
+    if (!settings_sibling_path("public.json", path, sizeof(path))) return false;
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char buf[2048];
+    size_t r = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[r] = '\0';
+    tr_jv_t *doc = tr_json_parse(buf, r);
+    if (!doc) return false;
+    const char *id = tr_jv_str(tr_jv_get(doc, "deviceId"), "");
+    const char *pw = tr_jv_str(tr_jv_get(doc, "password"), "");
+    bool ok = (id[0] != '\0');
+    if (ok && id_out && id_cap > 0) snprintf(id_out, id_cap, "%s", id);
+    if (pw[0] != '\0' && pw_out && pw_cap > 0) snprintf(pw_out, pw_cap, "%s", pw);
+    tr_json_free(doc);
     return ok;
 }

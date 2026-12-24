@@ -387,6 +387,18 @@ void tr_panel_wayland_disconnect(tr_wl_panel_t *p) {
         wl_keyboard_destroy(p->keyboard);
         p->keyboard = NULL;
     }
+    if (p->xkb_state && p->gfx.xkb_state_unref) {
+        p->gfx.xkb_state_unref(p->xkb_state);
+        p->xkb_state = NULL;
+    }
+    if (p->xkb_keymap && p->gfx.xkb_keymap_unref) {
+        p->gfx.xkb_keymap_unref(p->xkb_keymap);
+        p->xkb_keymap = NULL;
+    }
+    if (p->xkb_ctx && p->gfx.xkb_context_unref) {
+        p->gfx.xkb_context_unref(p->xkb_ctx);
+        p->xkb_ctx = NULL;
+    }
     if (p->seat) {
         wl_seat_destroy(p->seat);
         p->seat = NULL;
@@ -441,8 +453,10 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     tr_panel_load_theme(p.cfg.theme_path, &p.theme);
     tr_panel_build_palette(&p.theme, &p.pal);
     p.state.has_ai_cli = tr_omarchy_detect_ai_cli(p.state.ai_cli_name, sizeof(p.state.ai_cli_name));
-    if (p.cfg.fuzz_steps == 0 && tr_settings_load_share_tab_is_direct()) {
-        p.state.share_tab = TR_TAB_DIRECT;
+    if (p.cfg.fuzz_steps == 0) {
+        int saved_tab = tr_settings_load_share_tab();
+        if (saved_tab == TR_TAB_DIRECT) p.state.share_tab = TR_TAB_DIRECT;
+        else if (saved_tab == TR_TAB_PUBLIC) p.state.share_tab = TR_TAB_PUBLIC;
     }
     p.wake_evfd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (pthread_mutex_init(&p.wake_mu, NULL) == 0) {
@@ -450,6 +464,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
     }
     if (pthread_mutex_init(&p.update_mu, NULL) == 0) p.update_mu_init = true;
     if (pthread_mutex_init(&p.autostart_mu, NULL) == 0) p.autostart_mu_init = true;
+    if (pthread_mutex_init(&p.public_mu, NULL) == 0) p.public_mu_init = true;
     if (pthread_mutex_init(&p.refresh_mu, NULL) == 0) p.refresh_mu_init = true;
     const char *no_probe_env = getenv("TAILREMOTE_PANEL_NO_PEER_PROBE");
     bool enable_peer_probe = (p.cfg.fuzz_steps == 0) && (!no_probe_env || no_probe_env[0] == '\0');
@@ -536,6 +551,14 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
                 any_active_timer = true;
             }
         }
+        if (p.state.public_copied_until_ms > 0) {
+            if (now >= p.state.public_copied_until_ms) {
+                p.state.public_copied_until_ms = 0;
+                p.dirty = true;
+            } else {
+                any_active_timer = true;
+            }
+        }
         if (p.state.toast_until_ms > 0) {
             if (now >= p.state.toast_until_ms) {
                 p.state.toast_until_ms = 0;
@@ -593,6 +616,7 @@ int tr_panel_run(const tr_panel_config_t *cfg) {
         tr_panel_poll_wake_result(&p, now);
         tr_panel_poll_update_result(&p);
         tr_panel_poll_autostart_result(&p);
+        tr_panel_poll_public_result(&p);
 
         /* Harvest async peer probe results & kick periodic discovery */
         tr_panel_poll_peer_probe_result(&p);
@@ -701,6 +725,7 @@ cleanup:
     tr_panel_cleanup_pending_clips(&p);
     tr_panel_cleanup_refresh(&p);
     tr_panel_cleanup_autostart(&p);
+    tr_panel_cleanup_public(&p);
     tr_panel_cleanup_update(&p);
     tr_panel_cleanup_wake(&p);
     if (p.probe_thread_active) {

@@ -22,6 +22,13 @@ typedef struct {
     char token[65];
 } tr_direct_settings_t;
 
+typedef struct {
+    char server_url[256];
+    char server_key[128];
+    char password[128];
+    bool insecure_tls;
+} tr_public_settings_t;
+
 bool tr_settings_config_dir(char *out, size_t cap);
 bool tr_settings_path(char *out, size_t cap);
 bool tr_settings_local_key_path(char *out, size_t cap);
@@ -42,6 +49,12 @@ bool tr_settings_save_direct(const tr_direct_settings_t *cfg);
 
 bool tr_settings_load_share_tab_is_direct(void);
 bool tr_settings_save_share_tab_is_direct(bool is_direct);
+int tr_settings_load_share_tab(void);
+bool tr_settings_save_share_tab(int tab);
+
+void tr_settings_load_public(tr_public_settings_t *out);
+bool tr_settings_save_public(const tr_public_settings_t *cfg);
+bool tr_settings_load_public_identity(char *id_out, size_t id_cap, char *pw_out, size_t pw_cap);
 
 #ifdef __cplusplus
 }

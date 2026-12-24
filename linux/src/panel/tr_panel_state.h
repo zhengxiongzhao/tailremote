@@ -7,13 +7,30 @@
 #include "wol/tr_wol.h"
 
 #ifndef TAILREMOTE_VERSION
-#define TAILREMOTE_VERSION "2.0.0"
+#define TAILREMOTE_VERSION "2.4.0"
 #endif
 
 typedef enum {
     TR_TAB_TAILSCALE = 0,
     TR_TAB_DIRECT = 1,
+    TR_TAB_PUBLIC = 2,
 } tr_share_tab_t;
+
+typedef enum {
+    TR_PUBLIC_STOPPED = 0,
+    TR_PUBLIC_CONNECTING = 1,
+    TR_PUBLIC_ONLINE = 2,
+    TR_PUBLIC_ERROR = 3,
+} tr_public_status_t;
+
+typedef enum {
+    TR_FOCUS_NONE = 0,
+    TR_FOCUS_DIRECT_PORT = 1,
+    TR_FOCUS_PUBLIC_REMOTE_ID = 2,
+    TR_FOCUS_PUBLIC_SERVER_URL = 3,
+    TR_FOCUS_PUBLIC_SERVER_KEY = 4,
+    TR_FOCUS_PUBLIC_PASSWORD = 5,
+} tr_panel_focus_t;
 
 typedef struct {
     char id[128];
@@ -76,6 +93,22 @@ typedef struct {
     bool port_editing;
     char port_buf[8];
     bool port_err;
+
+    /* Public Server (RustDesk-style relay) */
+    bool public_enabled;
+    tr_public_status_t public_status;
+    char public_server_url[256];
+    char public_server_key[128];
+    char public_password[128];
+    bool public_insecure_tls;
+    char public_device_id[32];
+    char public_device_pw[64];
+    char public_error[128];
+    char public_remote_id[32];
+    int64_t public_copied_until_ms;
+    bool public_dirty;
+    tr_panel_focus_t focus;
+    bool focus_select_all;
 
     /* Cached AI CLI detection for One-Click Fix with AI */
     bool has_ai_cli;

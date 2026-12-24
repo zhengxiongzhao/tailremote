@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -535,6 +536,52 @@ void tr_panel_init_state_defaults(tr_panel_state_t *st) {
     }
 }
 
+static void refresh_public_state(tr_panel_state_t *st) {
+    tr_public_settings_t pub;
+    tr_settings_load_public(&pub);
+    if (!st->public_dirty) {
+        snprintf(st->public_server_url, sizeof(st->public_server_url), "%s", pub.server_url);
+        snprintf(st->public_server_key, sizeof(st->public_server_key), "%s", pub.server_key);
+        snprintf(st->public_password, sizeof(st->public_password), "%s", pub.password);
+        st->public_insecure_tls = pub.insecure_tls;
+    }
+    (void)tr_settings_load_public_identity(st->public_device_id, sizeof(st->public_device_id),
+                                           st->public_device_pw, sizeof(st->public_device_pw));
+
+    st->public_error[0] = '\0';
+    st->public_enabled = false;
+    st->public_status = TR_PUBLIC_STOPPED;
+
+    if (tr_proc_find_in_path("systemctl")) {
+        const char *argv[] = { "systemctl", "--user", "is-active", "tailremote-public.service", NULL };
+        char *out = NULL;
+        int code = -1;
+        if (tr_proc_capture(argv, 400, 128, false, &out, NULL, &code) == 0 && out) {
+            if (strncmp(out, "active", 6) == 0) {
+                st->public_enabled = true;
+                st->public_status = TR_PUBLIC_ONLINE;
+            } else if (strncmp(out, "activating", 10) == 0) {
+                st->public_enabled = true;
+                st->public_status = TR_PUBLIC_CONNECTING;
+            } else if (strncmp(out, "failed", 6) == 0) {
+                st->public_status = TR_PUBLIC_ERROR;
+                snprintf(st->public_error, sizeof(st->public_error), "Public agent failed");
+            }
+        }
+        free(out);
+    }
+    if (st->public_status == TR_PUBLIC_STOPPED && tr_proc_find_in_path("pgrep")) {
+        const char *argv[] = { "pgrep", "-x", "tailremote-agent", NULL };
+        char *out = NULL;
+        int code = -1;
+        if (tr_proc_capture(argv, 300, 64, false, &out, NULL, &code) == 0 && code == 0) {
+            st->public_enabled = true;
+            st->public_status = TR_PUBLIC_ONLINE;
+        }
+        free(out);
+    }
+}
+
 void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool fuzz_mode) {
     if (!st->version[0]) {
         snprintf(st->version, sizeof(st->version), "%s", TAILREMOTE_VERSION);
@@ -545,6 +592,7 @@ void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool 
 
     if (!fuzz_mode) {
         st->launch_at_login = tr_panel_autostart_is_enabled();
+        refresh_public_state(st);
     }
 
     st->host_running = false;
@@ -627,6 +675,18 @@ void tr_panel_merge_live_state(tr_panel_state_t *dst, const tr_panel_state_t *sr
         dst->direct_addr_index = 0;
     }
 
+    dst->public_enabled = src->public_enabled;
+    dst->public_status = src->public_status;
+    snprintf(dst->public_device_id, sizeof(dst->public_device_id), "%s", src->public_device_id);
+    snprintf(dst->public_device_pw, sizeof(dst->public_device_pw), "%s", src->public_device_pw);
+    snprintf(dst->public_error, sizeof(dst->public_error), "%s", src->public_error);
+    if (!dst->public_dirty) {
+        snprintf(dst->public_server_url, sizeof(dst->public_server_url), "%s", src->public_server_url);
+        snprintf(dst->public_server_key, sizeof(dst->public_server_key), "%s", src->public_server_key);
+        snprintf(dst->public_password, sizeof(dst->public_password), "%s", src->public_password);
+        dst->public_insecure_tls = src->public_insecure_tls;
+    }
+
     if (dst->peer_count == 0 && src->peer_count > 0) {
         size_t n = src->peer_count <= TR_TS_MAX_PEERS ? src->peer_count : TR_TS_MAX_PEERS;
         memcpy(dst->peers, src->peers, n * sizeof(dst->peers[0]));
@@ -660,12 +720,21 @@ void tr_panel_populate_preview_state(tr_panel_state_t *st) {
     }
 
     st->share_tab = TR_TAB_TAILSCALE;
+    const char *preview_tab = getenv("TAILREMOTE_PREVIEW_TAB");
+    if (preview_tab && strcmp(preview_tab, "direct") == 0) st->share_tab = TR_TAB_DIRECT;
+    else if (preview_tab && strcmp(preview_tab, "public") == 0) st->share_tab = TR_TAB_PUBLIC;
     st->direct_enabled = false;
     st->direct_port = 7444;
     snprintf(st->direct_token, sizeof(st->direct_token), "a8f3c92e1b4d7065");
     snprintf(st->direct_addrs[0], sizeof(st->direct_addrs[0]), "192.168.1.42");
     st->direct_addr_count = 1;
     st->direct_addr_index = 0;
+    snprintf(st->public_server_url, sizeof(st->public_server_url), "https://remote.example.com");
+    snprintf(st->public_server_key, sizeof(st->public_server_key), "demo-key");
+    st->public_enabled = true;
+    st->public_status = TR_PUBLIC_ONLINE;
+    snprintf(st->public_device_id, sizeof(st->public_device_id), "477517348");
+    snprintf(st->public_device_pw, sizeof(st->public_device_pw), "DEMO123456");
 
     st->peer_count = 3;
 

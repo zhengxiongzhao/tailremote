@@ -7,7 +7,9 @@
 #endif
 
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 #include <wayland-client.h>
 
@@ -484,10 +486,41 @@ static const struct wl_pointer_listener g_pointer_listener = {
     .axis_discrete = on_pointer_axis_discrete,
 };
 
+static void xkb_cleanup(tr_wl_panel_t *p) {
+    if (p->xkb_state && p->gfx.xkb_state_unref) {
+        p->gfx.xkb_state_unref(p->xkb_state);
+        p->xkb_state = NULL;
+    }
+    if (p->xkb_keymap && p->gfx.xkb_keymap_unref) {
+        p->gfx.xkb_keymap_unref(p->xkb_keymap);
+        p->xkb_keymap = NULL;
+    }
+    if (p->xkb_ctx && p->gfx.xkb_context_unref) {
+        p->gfx.xkb_context_unref(p->xkb_ctx);
+        p->xkb_ctx = NULL;
+    }
+}
+
 static void on_keyboard_keymap(void *data, struct wl_keyboard *kbd, uint32_t format,
                                int32_t fd, uint32_t size) {
-    (void)data; (void)kbd; (void)format; (void)size;
-    if (fd >= 0) close(fd);
+    (void)kbd;
+    tr_wl_panel_t *p = (tr_wl_panel_t *)data;
+    if (fd < 0) return;
+    if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && p->gfx.has_xkb && size > 0) {
+        char *map = (char *)mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+        if (map != MAP_FAILED) {
+            xkb_cleanup(p);
+            p->xkb_ctx = p->gfx.xkb_context_new(0);
+            if (p->xkb_ctx) {
+                p->xkb_keymap = p->gfx.xkb_keymap_new_from_string(p->xkb_ctx, map, 1, 0);
+                if (p->xkb_keymap) {
+                    p->xkb_state = p->gfx.xkb_state_new(p->xkb_keymap);
+                }
+            }
+            munmap(map, size);
+        }
+    }
+    close(fd);
 }
 
 static void on_keyboard_enter(void *data, struct wl_keyboard *kbd, uint32_t serial,
@@ -505,9 +538,12 @@ static void on_keyboard_leave(void *data, struct wl_keyboard *kbd, uint32_t seri
 static void on_keyboard_modifiers(void *data, struct wl_keyboard *kbd, uint32_t serial,
                                   uint32_t depressed, uint32_t latched, uint32_t locked,
                                   uint32_t group) {
-    (void)kbd; (void)serial; (void)latched; (void)locked; (void)group;
+    (void)kbd; (void)serial;
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
     p->kbd_mods = depressed;
+    if (p->xkb_state && p->gfx.xkb_state_update_mask) {
+        (void)p->gfx.xkb_state_update_mask(p->xkb_state, depressed, latched, locked, 0, 0, group);
+    }
 }
 
 static int keycode_to_digit(uint32_t key) {
@@ -519,11 +555,84 @@ static int keycode_to_digit(uint32_t key) {
     return -1;
 }
 
+static char *focused_field_buf(tr_panel_state_t *st, size_t *out_cap, bool *digits_only) {
+    *digits_only = false;
+    switch (st->focus) {
+    case TR_FOCUS_PUBLIC_REMOTE_ID:
+        *out_cap = sizeof(st->public_remote_id);
+        *digits_only = true;
+        return st->public_remote_id;
+    case TR_FOCUS_PUBLIC_SERVER_URL:
+        *out_cap = sizeof(st->public_server_url);
+        return st->public_server_url;
+    case TR_FOCUS_PUBLIC_SERVER_KEY:
+        *out_cap = sizeof(st->public_server_key);
+        return st->public_server_key;
+    case TR_FOCUS_PUBLIC_PASSWORD:
+        *out_cap = sizeof(st->public_password);
+        return st->public_password;
+    default:
+        *out_cap = 0;
+        return NULL;
+    }
+}
+
+static void append_text_to_field(char *buf, size_t cap, bool digits_only, const char *src) {
+    if (!buf || cap == 0 || !src) return;
+    size_t len = strlen(buf);
+    for (size_t i = 0; src[i] && len + 1 < cap; ++i) {
+        unsigned char c = (unsigned char)src[i];
+        if (c < 0x20 || c == 0x7f) continue;
+        if (digits_only && (c < '0' || c > '9')) continue;
+        buf[len++] = (char)c;
+    }
+    buf[len] = '\0';
+}
+
+static char fallback_evdev_ascii(uint32_t key, bool shift) {
+    static const char row1[] = "1234567890-=";
+    static const char row1s[] = "!@#$%^&*()_+";
+    static const char row2[] = "qwertyuiop[]";
+    static const char row3[] = "asdfghjkl;'`";
+    static const char row4[] = "zxcvbnm,./";
+    if (key >= 2 && key <= 13) return shift ? row1s[key - 2] : row1[key - 2];
+    if (key >= 16 && key <= 27) {
+        char c = row2[key - 16];
+        if (shift && c >= 'a' && c <= 'z') return (char)(c - 'a' + 'A');
+        if (shift && c == '[') return '{';
+        if (shift && c == ']') return '}';
+        return c;
+    }
+    if (key >= 30 && key <= 41) {
+        char c = row3[key - 30];
+        if (shift && c >= 'a' && c <= 'z') return (char)(c - 'a' + 'A');
+        if (shift && c == ';') return ':';
+        if (shift && c == '\'') return '"';
+        if (shift && c == '`') return '~';
+        return c;
+    }
+    if (key >= 44 && key <= 53) {
+        char c = row4[key - 44];
+        if (shift && c >= 'a' && c <= 'z') return (char)(c - 'a' + 'A');
+        if (shift && c == ',') return '<';
+        if (shift && c == '.') return '>';
+        if (shift && c == '/') return '?';
+        return c;
+    }
+    if (key == 43) return shift ? '|' : '\\';
+    if (key == 57) return ' ';
+    return '\0';
+}
+
 static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
                             uint32_t time, uint32_t key, uint32_t state) {
     (void)kbd; (void)serial; (void)time;
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+
+    /* Standard XKB modifier masks: Shift = bit 0 (0x1), Ctrl = bit 2 (0x4), Super/Meta = bit 6 (0x40) */
+    bool shift = (p->kbd_mods & 0x01U) != 0;
+    bool ctrl_or_super = (p->kbd_mods & (0x04U | 0x40U)) != 0;
 
     if (p->state.port_editing) {
         if (key == TR_KEY_ESC) {
@@ -558,8 +667,95 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
         }
     }
 
-    /* Standard XKB modifier masks: Ctrl = bit 2 (0x4), Super/Meta = bit 6 (0x40) */
-    bool ctrl_or_super = (p->kbd_mods & (0x04U | 0x40U)) != 0;
+    if (!p->state.update_sheet_open && p->state.share_tab == TR_TAB_PUBLIC &&
+        p->state.focus >= TR_FOCUS_PUBLIC_REMOTE_ID) {
+        size_t fcap = 0;
+        bool digits_only = false;
+        char *fbuf = focused_field_buf(&p->state, &fcap, &digits_only);
+        if (key == TR_KEY_ESC) {
+            p->state.focus = TR_FOCUS_NONE;
+            p->state.focus_select_all = false;
+            p->dirty = true;
+            return;
+        }
+        if (key == TR_KEY_TAB) {
+            p->state.focus_select_all = false;
+            p->state.focus = (p->state.focus == TR_FOCUS_PUBLIC_PASSWORD)
+                                 ? TR_FOCUS_PUBLIC_REMOTE_ID
+                                 : (tr_panel_focus_t)(p->state.focus + 1);
+            p->dirty = true;
+            return;
+        }
+        if (key == TR_KEY_ENTER || key == TR_KEY_KPENTER) {
+            tr_hit_t submit = {
+                (p->state.focus == TR_FOCUS_PUBLIC_REMOTE_ID) ? TR_HIT_PUBLIC_CONNECT : TR_HIT_PUBLIC_SAVE,
+                -1
+            };
+            tr_panel_handle_click(p, submit);
+            return;
+        }
+        if (fbuf) {
+            if (ctrl_or_super && key == TR_KEY_A) {
+                p->state.focus_select_all = true;
+                p->dirty = true;
+                return;
+            }
+            if (ctrl_or_super && key == TR_KEY_U) {
+                fbuf[0] = '\0';
+                p->state.focus_select_all = false;
+                if (p->state.focus != TR_FOCUS_PUBLIC_REMOTE_ID) p->state.public_dirty = true;
+                p->dirty = true;
+                return;
+            }
+            if (ctrl_or_super && key == TR_KEY_V) {
+                char clip[256];
+                if (tr_omarchy_paste_text(clip, sizeof(clip))) {
+                    if (p->state.focus_select_all) fbuf[0] = '\0';
+                    p->state.focus_select_all = false;
+                    append_text_to_field(fbuf, fcap, digits_only, clip);
+                    if (p->state.focus != TR_FOCUS_PUBLIC_REMOTE_ID) p->state.public_dirty = true;
+                    p->dirty = true;
+                } else {
+                    tr_panel_show_toast(p, "Clipboard empty or wl-paste missing", 1800);
+                }
+                return;
+            }
+            if (key == TR_KEY_BACKSPACE) {
+                if (p->state.focus_select_all) {
+                    fbuf[0] = '\0';
+                    p->state.focus_select_all = false;
+                } else {
+                    size_t len = strlen(fbuf);
+                    while (len > 0 && ((unsigned char)fbuf[len - 1] & 0xC0U) == 0x80U) {
+                        len--;
+                    }
+                    if (len > 0) len--;
+                    fbuf[len] = '\0';
+                }
+                if (p->state.focus != TR_FOCUS_PUBLIC_REMOTE_ID) p->state.public_dirty = true;
+                p->dirty = true;
+                return;
+            }
+            if (!ctrl_or_super) {
+                char utf8[32] = {0};
+                if (p->xkb_state && p->gfx.xkb_state_key_get_utf8) {
+                    int n = p->gfx.xkb_state_key_get_utf8(p->xkb_state, key + 8U, utf8, sizeof(utf8));
+                    if (n <= 0) utf8[0] = '\0';
+                } else {
+                    utf8[0] = fallback_evdev_ascii(key, shift);
+                    utf8[1] = '\0';
+                }
+                if (utf8[0] != '\0' && (unsigned char)utf8[0] >= 0x20 && (unsigned char)utf8[0] != 0x7f) {
+                    if (p->state.focus_select_all) fbuf[0] = '\0';
+                    p->state.focus_select_all = false;
+                    append_text_to_field(fbuf, fcap, digits_only, utf8);
+                    if (p->state.focus != TR_FOCUS_PUBLIC_REMOTE_ID) p->state.public_dirty = true;
+                    p->dirty = true;
+                    return;
+                }
+            }
+        }
+    }
 
     if (key == TR_KEY_ESC) {
         if (p->state.update_sheet_open) {
