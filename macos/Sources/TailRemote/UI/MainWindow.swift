@@ -39,8 +39,6 @@ final class HubViewController: NSViewController {
     private let viewerTitle = HubTheme.makeLabel("", size: 15, weight: .semibold)
     let remoteID = NSTextField()
     let accessPassword = NSSecureTextField()
-    private let publicRows = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 6)
-    private let myDevices = HubTheme.makeLabel("", size: 13, weight: .semibold)
     private let refreshPublic = ModernButton(variant: .secondary, compact: true)
     private var peerRequest: Task<Void, Never>?
     let connectButton = ModernButton(variant: .primary, compact: false)
@@ -104,7 +102,8 @@ final class HubViewController: NSViewController {
     private func buildHierarchy() {
         rootView.onRefreshShortcut = { [weak self] in
             guard let self else { return }
-            self.model.refreshPeers()
+            if renderedState?.shareTab == .publicServer { refreshPublicPeers() }
+            else { model.refreshPeers() }
         }
 
         // 1. Titlebar (44 pt total: 8 pt top padding + 36 pt bar)
@@ -188,9 +187,8 @@ final class HubViewController: NSViewController {
         (accessPassword.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
         accessPassword.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         refreshPublic.onClick = { [weak self] in self?.refreshPublicPeers() }
-        let header = HubTheme.makeStack([myDevices, HubTheme.makeSpacer(priority: .init(1)), refreshPublic], orientation: .horizontal, alignment: .centerY, spacing: 8)
         let row = HubTheme.makeStack([accessPassword, connectButton], orientation: .horizontal, alignment: .centerY, spacing: 10)
-        let viewer = HubTheme.makeStack([viewerTitle, remoteID, row, viewerError, header, publicRows], orientation: .vertical, alignment: .width, spacing: 10)
+        let viewer = HubTheme.makeStack([viewerTitle, remoteID, row, viewerError], orientation: .vertical, alignment: .width, spacing: 10)
         viewerCard.addSubview(viewer)
         viewer.pinEdges(to: viewerCard, inset: 16)
         bodyStack.addArrangedSubview(viewerCard)
@@ -211,7 +209,7 @@ final class HubViewController: NSViewController {
         devicesSpinner.isHidden = true
         devicesTitleLabel.setContentHuggingPriority(.required, for: .horizontal)
 
-        let devicesHeader = HubTheme.makeStack([devicesTitleLabel, devicesSpinner, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY, spacing: 6)
+        let devicesHeader = HubTheme.makeStack([devicesTitleLabel, devicesSpinner, HubTheme.makeSpacer(priority: .init(1)), refreshPublic], orientation: .horizontal, alignment: .centerY, spacing: 6)
 
         emptyIconView.translatesAutoresizingMaskIntoConstraints = false
         emptyIconView.contentTintColor = .secondaryLabelColor
@@ -284,6 +282,12 @@ final class HubViewController: NSViewController {
         guard let state = renderedState, state.shareTab == .publicServer else { return }
         let pub = state.publicServer
         peerRequest?.cancel()
+        devicesSpinner.isHidden = false
+        devicesSpinner.startAnimation(nil)
+        if peerRowsByID.isEmpty {
+            emptyCard.isHidden = true
+            peersCard.isHidden = true
+        }
         peerRequest = Task { [weak self, fetchPublicPeers] in
             let result = try? await fetchPublicPeers(pub.config)
             guard !Task.isCancelled, let self else { return }
@@ -294,23 +298,34 @@ final class HubViewController: NSViewController {
             }
             peers.removeAll { $0.id == pub.deviceID }
             peers.sort { (ids.firstIndex(of: $0.id) ?? Int.max) < (ids.firstIndex(of: $1.id) ?? Int.max) }
-            for row in publicRows.arrangedSubviews { row.removeFromSuperview() }
-            if result == nil || peers.isEmpty {
-                publicRows.addArrangedSubview(HubTheme.makeLabel(AppLanguage.t(result == nil ? "public.unavailable" : "public.empty"), size: 12, color: .secondaryLabelColor))
+            devicesSpinner.stopAnimation(nil)
+            devicesSpinner.isHidden = true
+            clearPeerRowsIfNeeded()
+            emptyCard.isHidden = result != nil && !peers.isEmpty
+            peersCard.isHidden = peers.isEmpty
+            if !emptyCard.isHidden {
+                emptyIconView.image = HubTheme.symbolImage(result == nil ? "wifi.exclamationmark" : "laptopcomputer.and.iphone", size: 22, weight: .regular)
+                emptyTitleLabel.stringValue = AppLanguage.t(result == nil ? "public.unavailable" : "public.empty")
+                emptySubtitleLabel.stringValue = AppLanguage.t("public.inactive")
+                emptyAICopyButton.isHidden = true
+            }
+            let select: (DesktopPeer) -> Void = { [weak self] target in
+                guard let self else { return }
+                remoteID.stringValue = target.id
+                accessPassword.stringValue = ""
+                viewerError.isHidden = true
+                viewerCard.scrollToVisible(viewerCard.bounds)
+                view.window?.makeFirstResponder(accessPassword)
             }
             for peer in peers {
-                let label = [peer.name ?? "", peer.id].filter { !$0.isEmpty }.joined(separator: " · ")
-                let status = AppLanguage.t(peer.online ? "public.up" : "public.down")
-                let recent = ids.contains(peer.id) ? AppLanguage.t("public.recent") + " · " : ""
-                let button = ModernButton(variant: .secondary, compact: true, fillsWidth: true, title: label + "    " + recent + status)
-                button.onClick = { [weak self] in
-                    guard let self else { return }
-                    remoteID.stringValue = peer.id
-                    accessPassword.stringValue = ""
-                    viewerError.isHidden = true
-                    view.window?.makeFirstResponder(accessPassword)
-                }
-                publicRows.addArrangedSubview(button)
+                let name = peer.name.flatMap { $0.isEmpty ? nil : $0 } ?? peer.id
+                let device = DesktopPeer(id: peer.id, name: name, available: peer.online, deviceType: "desktop")
+                let detail = [name == peer.id ? nil : peer.id, ids.contains(peer.id) ? AppLanguage.t("public.recent") : nil]
+                    .compactMap { $0 }.joined(separator: " · ")
+                let row = PeerRow(peer: device, incoming: false, isConnecting: false, publicDetail: detail,
+                                  onConnect: select, onWake: { _ in }, onCopyURL: select, onOpenTroubleshooting: {})
+                peerRowsByID[peer.id] = row
+                appendPeerRow(row)
             }
             notifyDesiredHeight()
         }
@@ -403,6 +418,9 @@ final class HubViewController: NSViewController {
         guard force || state != renderedState else { return }
         let reloadPeers = renderedState?.shareTab != state.shareTab || renderedState?.publicServer.config != state.publicServer.config ||
             renderedState?.publicServer.deviceID != state.publicServer.deviceID || renderedState?.languageCode != state.languageCode
+        if reloadPeers && (state.shareTab == .publicServer || renderedState?.shareTab == .publicServer) {
+            clearPeerRowsIfNeeded()
+        }
         renderedState = state
 
         let lang = AppLanguage.shared
@@ -419,11 +437,10 @@ final class HubViewController: NSViewController {
         titlebarTabsContainer.isHidden = false
 
         viewerCard.isHidden = state.shareTab != .publicServer
-        devicesSection.isHidden = state.shareTab == .publicServer
+        refreshPublic.isHidden = state.shareTab != .publicServer
         viewerTitle.stringValue = lang.t("public.viewer")
         accessPassword.placeholderString = lang.t("public.access")
         accessPassword.setAccessibilityLabel(lang.t("public.access"))
-        myDevices.stringValue = lang.t("public.mine")
         refreshPublic.configure(title: lang.t("public.refresh"))
         if reloadPeers {
             peerRequest?.cancel()
@@ -475,37 +492,8 @@ final class HubViewController: NSViewController {
 
         // Devices section
         devicesTitleLabel.stringValue = lang.t("devices.title")
-        let showSpinner = state.discovering && state.peers.isEmpty
-        devicesSpinner.isHidden = !showSpinner
-        if showSpinner { devicesSpinner.startAnimation(nil) } else { devicesSpinner.stopAnimation(nil) }
-
-        if let error = state.discoveryError, state.peers.isEmpty {
-            emptyCard.isHidden = false
-            peersCard.isHidden = true
-            clearPeerRowsIfNeeded()
-            let showAI = !AITroubleshoot.isSimpleTailscalePrerequisite(error)
-            let tunRequired = error == TSAccess.AccessError.tunRequired.errorDescription
-            emptyIconView.image = HubTheme.symbolImage("wifi.exclamationmark", size: 22, weight: .regular)
-            emptyTitleLabel.stringValue = lang.t("devices.errorTitle")
-            emptySubtitleLabel.stringValue = tunRequired
-                ? lang.t("tailscale.tunRequired")
-                : (showAI ? lang.t("ai.tailscaleFailed") : error)
-            emptyAICopyButton.isHidden = !showAI
-            if showAI {
-                configureAICopyButton(emptyAICopyButton, copied: state.aiCopiedTarget == .discovery, lang: lang)
-            }
-        } else if state.peers.isEmpty {
-            emptyCard.isHidden = false
-            peersCard.isHidden = true
-            clearPeerRowsIfNeeded()
-            emptyIconView.image = HubTheme.symbolImage("laptopcomputer.and.iphone", size: 22, weight: .regular)
-            emptyTitleLabel.stringValue = state.discovering ? lang.t("devices.looking") : lang.t("devices.emptyTitle")
-            emptySubtitleLabel.stringValue = lang.t("devices.emptySub")
-            emptyAICopyButton.isHidden = true
-        } else {
-            emptyCard.isHidden = true
-            peersCard.isHidden = false
-            syncPeerRows(state: state, lang: lang)
+        if state.shareTab != .publicServer {
+            renderLocalDevices(state, lang: lang)
         }
 
         // Footer
@@ -641,6 +629,48 @@ final class HubViewController: NSViewController {
         lastFooterAppVersion = state.appVersion
     }
 
+    private func renderLocalDevices(_ state: HubState, lang: AppLanguage) {
+        let showSpinner = state.discovering && state.peers.isEmpty
+        devicesSpinner.isHidden = !showSpinner
+        if showSpinner { devicesSpinner.startAnimation(nil) } else { devicesSpinner.stopAnimation(nil) }
+
+        if let error = state.discoveryError, state.peers.isEmpty {
+            emptyCard.isHidden = false
+            peersCard.isHidden = true
+            clearPeerRowsIfNeeded()
+            let showAI = !AITroubleshoot.isSimpleTailscalePrerequisite(error)
+            let tunRequired = error == TSAccess.AccessError.tunRequired.errorDescription
+            emptyIconView.image = HubTheme.symbolImage("wifi.exclamationmark", size: 22, weight: .regular)
+            emptyTitleLabel.stringValue = lang.t("devices.errorTitle")
+            emptySubtitleLabel.stringValue = tunRequired
+                ? lang.t("tailscale.tunRequired")
+                : (showAI ? lang.t("ai.tailscaleFailed") : error)
+            emptyAICopyButton.isHidden = !showAI
+            if showAI {
+                configureAICopyButton(emptyAICopyButton, copied: state.aiCopiedTarget == .discovery, lang: lang)
+            }
+        } else if state.peers.isEmpty {
+            emptyCard.isHidden = false
+            peersCard.isHidden = true
+            clearPeerRowsIfNeeded()
+            emptyIconView.image = HubTheme.symbolImage("laptopcomputer.and.iphone", size: 22, weight: .regular)
+            emptyTitleLabel.stringValue = state.discovering ? lang.t("devices.looking") : lang.t("devices.emptyTitle")
+            emptySubtitleLabel.stringValue = lang.t("devices.emptySub")
+            emptyAICopyButton.isHidden = true
+        } else {
+            emptyCard.isHidden = true
+            peersCard.isHidden = false
+            syncPeerRows(state: state, lang: lang)
+        }
+    }
+
+    private func appendPeerRow(_ row: PeerRow) {
+        if !peersStack.arrangedSubviews.isEmpty {
+            peersStack.addArrangedSubview(HubTheme.makeDivider(alpha: 0.45, leadingInset: 62))
+        }
+        peersStack.addArrangedSubview(row.view)
+    }
+
     private func removeAllPeerStackSubviews() {
         for view in peersStack.arrangedSubviews {
             peersStack.removeArrangedSubview(view)
@@ -649,7 +679,7 @@ final class HubViewController: NSViewController {
     }
 
     private func clearPeerRowsIfNeeded() {
-        guard !renderedPeerIDs.isEmpty else { return }
+        guard !peerRowsByID.isEmpty else { return }
         removeAllPeerStackSubviews()
         peerRowsByID.removeAll()
         renderedPeerIDs.removeAll()
@@ -664,10 +694,7 @@ final class HubViewController: NSViewController {
             }
             removeAllPeerStackSubviews()
 
-            for (index, peer) in state.peers.enumerated() {
-                if index > 0 {
-                    peersStack.addArrangedSubview(HubTheme.makeDivider(alpha: 0.45, leadingInset: 62))
-                }
+            for peer in state.peers {
                 let row: PeerRow
                 if let existing = peerRowsByID[peer.id] {
                     row = existing
@@ -690,7 +717,7 @@ final class HubViewController: NSViewController {
                     peerRowsByID[peer.id] = created
                     row = created
                 }
-                peersStack.addArrangedSubview(row.view)
+                appendPeerRow(row)
             }
             renderedPeerIDs = newIDs
         }

@@ -427,6 +427,7 @@ struct PermissionsBanner {
 final class PeerRow {
     let view = NSView()
     private var currentPeer: DesktopPeer
+    private let publicDetail: String?
     private let onConnect: (DesktopPeer) -> Void
     private let onWake: (DesktopPeer) -> Void
     private let onCopyURL: (DesktopPeer) -> Void
@@ -460,12 +461,14 @@ final class PeerRow {
         isWaking: Bool = false,
         wakeFeedback: HubViewModel.WakeFeedback? = nil,
         copiedURL: Bool = false,
+        publicDetail: String? = nil,
         onConnect: @escaping (DesktopPeer) -> Void,
         onWake: @escaping (DesktopPeer) -> Void,
         onCopyURL: @escaping (DesktopPeer) -> Void,
         onOpenTroubleshooting: @escaping () -> Void
     ) {
         self.currentPeer = peer
+        self.publicDetail = publicDetail
         self.onConnect = onConnect
         self.onWake = onWake
         self.onCopyURL = onCopyURL
@@ -589,15 +592,19 @@ final class PeerRow {
             tone: peer.available ? .accent : .muted
         )
         nameLabel.stringValue = peer.name
-        nameButton.isEnabled = peer.url != nil
-        nameButton.pointingHandCursor = peer.url != nil
+        nameButton.isEnabled = publicDetail != nil || peer.url != nil
+        nameButton.pointingHandCursor = nameButton.isEnabled
         nameButton.toolTip = peer.url?.absoluteString
         nameButton.customAccessibilityLabel = peer.name
 
         enum SubtitleMode { case status, relay, direct }
         let mode: SubtitleMode
         var statusToolTip: String? = nil
-        if copiedURL {
+        if let publicDetail {
+            statusDot.style = peer.available ? .fill(HubTheme.successGreen) : .fill(.secondaryLabelColor, alpha: 0.45)
+            statusLabel.stringValue = publicDetail.isEmpty ? baseSubtitle : "\(baseSubtitle) · \(publicDetail)"
+            mode = .status
+        } else if copiedURL {
             statusDot.style = .fill(HubTheme.successGreen)
             statusLabel.textColor = HubTheme.successGreen
             statusLabel.stringValue = lang.t("share.copied")

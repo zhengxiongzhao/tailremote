@@ -163,6 +163,16 @@ enum UITestHarness {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         win.layoutIfNeeded()
         check(model.shareTab == .publicServer && !vc.shareCard.isHidden && !vc.publicCard.view.isHidden, "smoke-public-visible-without-perms")
+        check(!vc.peersCard.isHidden && vc.emptyCard.isHidden, "smoke-public-devices-card")
+        func visibleActions(_ view: NSView) -> [ModernButton] {
+            if view.isHidden { return [] }
+            if let button = view as? ModernButton { return [button] }
+            return view.subviews.flatMap(visibleActions)
+        }
+        let actions = visibleActions(vc.peersCard)
+        check(actions.count == 1, "smoke-public-online-action-only")
+        check(actions[0].accessibilityPerformPress() && vc.remoteID.stringValue == "123456789", "smoke-public-select")
+        win.makeFirstResponder(nil)
         check(win.contentMaxSize.width >= 800 && win.contentMaxSize.height >= 800, "smoke-size-limits")
         resize(win, height: 720, width: 800)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))

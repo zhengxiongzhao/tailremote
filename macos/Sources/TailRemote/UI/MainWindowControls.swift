@@ -413,7 +413,6 @@ final class ModernButton: HubActionControl {
     init(
         variant: Variant,
         compact: Bool = false,
-        fillsWidth: Bool = false,
         minWidth: CGFloat? = nil,
         title: String = "",
         leadingSymbol: String? = nil,
@@ -472,12 +471,12 @@ final class ModernButton: HubActionControl {
         addSubview(spinner)
 
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
-        titleLabel.setContentCompressionResistancePriority(fillsWidth ? .defaultLow : .required, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let hPad: CGFloat = variant == .icon ? 0 : (compact ? 11 : 14)
         let height: CGFloat = compact ? 28 : 34
         let hugLeading = contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: hPad)
-        hugLeading.priority = fillsWidth ? .init(1) : .init(999)
+        hugLeading.priority = .init(999)
         let hugTrailing = contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -hPad)
         hugTrailing.priority = hugLeading.priority
         var constraints: [NSLayoutConstraint] = [
