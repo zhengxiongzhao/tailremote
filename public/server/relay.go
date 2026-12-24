@@ -27,7 +27,7 @@ type relay struct {
 	done    bool
 }
 
-func newRelay(min, max int) (*relay, error) {
+func newRelay(min, max int, pwd string) (*relay, error) {
 	span := max - min + 1
 	start := rand.Intn(span)
 	for i := 0; i < span; i++ {
@@ -37,13 +37,19 @@ func newRelay(min, max int) (*relay, error) {
 			continue
 		}
 		r := &relay{conn: conn, port: port, nonce: randomHex(16), last: time.Now()}
-		go r.loop()
+		go r.loop(pwd)
 		return r, nil
 	}
 	return nil, errors.New("no free relay UDP port")
 }
 
-func (r *relay) loop() {
+func (r *relay) loop(pwd string) {
+	// Several ICE candidates may be checked concurrently. Bound pending state per relay.
+	var checks [64]struct {
+		id   [12]byte
+		addr *net.UDPAddr
+	}
+	next := 0
 	buf := make([]byte, 2048)
 	hello := []byte(sdp.Hello)
 	for {
@@ -62,11 +68,32 @@ func (r *relay) loop() {
 		case r.agent != nil && udpEqual(src, r.agent):
 			r.last = time.Now()
 			dst = r.browser
+			if binding(pkt, 0x101) {
+				dst = nil
+				id := [12]byte(pkt[8:20])
+				for i := range checks {
+					c := &checks[i]
+					if c.addr != nil && c.id == id {
+						pkt = bindingResponse(pkt, c.addr, pwd)
+						if pkt != nil {
+							dst = c.addr
+							if r.browser == nil {
+								r.browser = dst
+							}
+						}
+						break
+					}
+				}
+			}
 		default:
 			r.last = time.Now()
-			// shortcut: last sender wins, so a stranger can only disrupt (not read) the stream because
-			// media is DTLS-SRTP protected end to end; upgrade by pinning after the first ICE success.
-			r.browser = src
+			if binding(pkt, 1) {
+				checks[next].id = [12]byte(pkt[8:20])
+				checks[next].addr = src
+				next = (next + 1) % len(checks)
+			} else {
+				r.browser = src
+			}
 			dst = r.agent
 		}
 		r.mu.Unlock()

@@ -16,7 +16,7 @@ func TestRelayHelloDoesNotRefreshIdle(t *testing.T) {
 	p := c.LocalAddr().(*net.UDPAddr).Port
 	c.Close()
 
-	rl, err := newRelay(p, p+10)
+	rl, err := newRelay(p, p+10, "test-password")
 	if err != nil {
 		t.Fatal(err)
 	}

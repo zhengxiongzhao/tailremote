@@ -64,7 +64,7 @@ func fakeHost(t *testing.T) (addr string, udpPort int) {
 		switch {
 		case r.URL.Path == "/api/offer":
 			sdp := fmt.Sprintf("v=0\r\nm=video %[1]d UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 192.168.1.5\r\n"+
-				"a=candidate:1 1 udp 2122260223 192.168.1.5 %[1]d typ host generation 0\r\n", port)
+				"a=ice-pwd:test-password\r\na=candidate:1 1 udp 2122260223 192.168.1.5 %[1]d typ host generation 0\r\n", port)
 			_ = json.NewEncoder(w).Encode(map[string]string{"sessionID": "s1", "sdp": sdp})
 		case strings.HasPrefix(r.URL.Path, "/api/sessions/"):
 			w.WriteHeader(http.StatusNoContent)

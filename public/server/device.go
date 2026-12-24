@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -141,7 +142,17 @@ func (d *device) modifyResponse(resp *http.Response) error {
 		return errors.New("too many relay sessions")
 	}
 	d.mu.Unlock()
-	rl, err := newRelay(d.srv.cfg.UDPMin, d.srv.cfg.UDPMax)
+	var pwd string
+	for _, line := range strings.Split(answerSDP, "\n") {
+		if v, ok := strings.CutPrefix(line, "a=ice-pwd:"); ok {
+			pwd = strings.TrimSpace(v)
+			break
+		}
+	}
+	if pwd == "" {
+		return errors.New("offer answer lacks ICE password")
+	}
+	rl, err := newRelay(d.srv.cfg.UDPMin, d.srv.cfg.UDPMax, pwd)
 	if err != nil {
 		return err
 	}
