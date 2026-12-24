@@ -363,6 +363,34 @@ void tr_panel_draw_icon_refresh(const tr_gfx_t *g, cairo_t *cr,
     g->restore(cr);
 }
 
+void tr_panel_draw_icon_trash(const tr_gfx_t *g, cairo_t *cr,
+                              double cx, double cy, tr_rgba_t col) {
+    g->save(cr);
+    tr_panel_set_color(g, cr, col);
+    g->set_line_width(cr, 1.35);
+    g->set_line_cap(cr, TR_CAIRO_LINE_CAP_ROUND);
+    g->set_line_join(cr, TR_CAIRO_LINE_JOIN_ROUND);
+    /* Lid + handle */
+    g->move_to(cr, cx - 5.5, cy - 3.5);
+    g->line_to(cr, cx + 5.5, cy - 3.5);
+    g->move_to(cr, cx - 2.0, cy - 3.5);
+    g->line_to(cr, cx - 2.0, cy - 5.5);
+    g->line_to(cr, cx + 2.0, cy - 5.5);
+    g->line_to(cr, cx + 2.0, cy - 3.5);
+    /* Bin body */
+    g->move_to(cr, cx - 4.2, cy - 3.5);
+    g->line_to(cr, cx - 3.5, cy + 5.5);
+    g->line_to(cr, cx + 3.5, cy + 5.5);
+    g->line_to(cr, cx + 4.2, cy - 3.5);
+    /* Inner vertical ribs */
+    g->move_to(cr, cx - 1.4, cy - 1.2);
+    g->line_to(cr, cx - 1.2, cy + 3.4);
+    g->move_to(cr, cx + 1.4, cy - 1.2);
+    g->line_to(cr, cx + 1.2, cy + 3.4);
+    g->stroke(cr);
+    g->restore(cr);
+}
+
 void tr_panel_draw_icon_device(const tr_gfx_t *g, cairo_t *cr,
                                double cx, double cy, bool is_desktop, tr_rgba_t col) {
     g->save(cr);

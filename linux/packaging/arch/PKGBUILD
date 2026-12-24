@@ -1,6 +1,6 @@
 pkgname=tailremote
 pkgver=2.4.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
 arch=('x86_64' 'aarch64')
 url="https://github.com/LewisOrton/tailremote"

@@ -1,5 +1,38 @@
 import AppKit
 
+private final class ConnectInputBox: NSView {
+    private let field: NSTextField
+    private let bg = ThemedView(style: .fill(.labelColor, lightAlpha: 0.04, darkAlpha: 0.05)) { view, isDark in
+        view.layer?.borderColor = NSColor.labelColor.withAlphaComponent(isDark ? 0.16 : 0.14).cgColor
+    }
+
+    init(field: NSTextField) {
+        self.field = field
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        bg.layer?.cornerRadius = 9
+        bg.layer?.cornerCurve = .continuous
+        bg.layer?.borderWidth = 1
+        addSubview(bg)
+        bg.pinEdges(to: self)
+        addSubview(field)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 34),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            field.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.contains(point) else { return nil }
+        let hit = super.hitTest(point)
+        return (hit === self || hit === bg) ? field : hit
+    }
+}
+
 // MARK: - HubViewController
 
 @MainActor
@@ -35,13 +68,18 @@ final class HubViewController: NSViewController {
     let directCard = DirectShareCard()
     let publicCard = PublicShareCard()
 
+    private let viewerSection = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 9)
     private let viewerCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
-    private let viewerTitle = HubTheme.makeLabel("", size: 12, weight: .semibold)
+    private let viewerTitle = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
+    private let viewerIdentityLabel = HubTheme.makeLabel("", size: 12.5, weight: .medium, monospaced: true, color: .labelColor, singleLine: false)
+    private let viewerCopyButton = ModernButton(variant: .secondary, compact: true)
+    private var viewerIdentityRow: NSStackView!
+    private let viewerDivider = HubTheme.makeDivider(alpha: 0.45)
     let remoteID = NSTextField()
     let accessPassword = NSSecureTextField()
     private let refreshPublic = ModernButton(variant: .secondary, compact: true)
     private var peerRequest: Task<Void, Never>?
-    let connectButton = ModernButton(variant: .primary, compact: true)
+    let connectButton = ModernButton(variant: .primary, compact: false)
     private let viewerError = HubTheme.makeLabel("", size: 12, color: .systemOrange)
     var fetchPublicPeers: (PublicServerConfig) async throws -> [PublicPeer] = { try await PublicViewer.shared.peers($0) }
     var authenticate: (URL, String, String) async throws -> URL = { try await PublicViewer.shared.login($0, id: $1, password: $2) }
@@ -169,31 +207,41 @@ final class HubViewController: NSViewController {
         documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor).isActive = true
         bodyStack.pinEdges(to: documentView, top: 10, leading: 18, bottom: 18, trailing: 18)
 
-        remoteID.translatesAutoresizingMaskIntoConstraints = false
-        remoteID.bezelStyle = .roundedBezel
-        remoteID.controlSize = .regular
-        remoteID.cell?.usesSingleLineMode = true
-        remoteID.cell?.isScrollable = true
-        remoteID.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        remoteID.target = self
-        remoteID.action = #selector(connectRemote)
-        (remoteID.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        for field in [remoteID, accessPassword] {
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.isBordered = false
+            field.drawsBackground = false
+            field.focusRingType = .none
+            field.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+            field.cell?.usesSingleLineMode = true
+            field.cell?.isScrollable = true
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            field.target = self
+            field.action = #selector(connectRemote)
+            (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        }
+        viewerIdentityLabel.isSelectable = true
+        viewerIdentityLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        viewerCopyButton.onClick = { [weak self] in self?.model.copyPublicInfo() }
+        viewerIdentityRow = HubTheme.makeStack(
+            [viewerIdentityLabel, HubTheme.makeSpacer(minWidth: 8, priority: .init(1)), viewerCopyButton],
+            orientation: .horizontal,
+            alignment: .centerY,
+            spacing: 8
+        )
         connectButton.onClick = { [weak self] in self?.connectRemote() }
         viewerError.isHidden = true
-        accessPassword.bezelStyle = .roundedBezel
-        accessPassword.controlSize = .regular
-        accessPassword.cell?.isScrollable = true
-        accessPassword.target = self
-        accessPassword.action = #selector(connectRemote)
-        (accessPassword.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
-        accessPassword.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         refreshPublic.onClick = { [weak self] in self?.refreshPublicPeers() }
-        let row = HubTheme.makeStack([remoteID, accessPassword, connectButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
-        remoteID.widthAnchor.constraint(equalTo: accessPassword.widthAnchor).isActive = true
-        let viewer = HubTheme.makeStack([viewerTitle, row, viewerError], orientation: .vertical, alignment: .width, spacing: 6)
+        let remoteIDBox = ConnectInputBox(field: remoteID)
+        let accessPasswordBox = ConnectInputBox(field: accessPassword)
+        let row = HubTheme.makeStack([remoteIDBox, accessPasswordBox, connectButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        remoteIDBox.widthAnchor.constraint(equalTo: accessPasswordBox.widthAnchor).isActive = true
+        let viewer = HubTheme.makeStack([viewerIdentityRow, viewerDivider, row, viewerError], orientation: .vertical, alignment: .width, spacing: 10)
         viewerCard.addSubview(viewer)
-        viewer.pinEdges(to: viewerCard, horizontal: 14, vertical: 10)
-        bodyStack.addArrangedSubview(viewerCard)
+        viewer.pinEdges(to: viewerCard, horizontal: 14, vertical: 12)
+        viewerSection.addArrangedSubview(viewerTitle)
+        viewerSection.addArrangedSubview(viewerCard)
+        bodyStack.addArrangedSubview(viewerSection)
 
         // Share section
         permissionsBanner = PermissionsBanner { [weak self] kind in self?.model.requestPermission(kind) }
@@ -454,7 +502,6 @@ final class HubViewController: NSViewController {
             self.model.setDirectPort(port, completion: done)
         }
         publicCard.onSave = { [weak self] cfg in self?.model.savePublicServer(cfg) }
-        publicCard.onCopyInfo = { [weak self] in self?.model.copyPublicInfo() }
 
         model.onChange = { [weak self] state in self?.render(state) }
 
@@ -495,9 +542,27 @@ final class HubViewController: NSViewController {
         publicTabBtn.update(selected: state.shareTab == .publicServer, active: pubActive)
         titlebarTabsContainer.isHidden = false
 
-        viewerCard.isHidden = state.shareTab != .publicServer
+        viewerSection.isHidden = state.shareTab != .publicServer
         refreshPublic.isHidden = state.shareTab != .publicServer
         viewerTitle.stringValue = lang.t("public.viewer")
+        let pub = state.publicServer
+        var infoParts: [String] = []
+        if !pub.deviceID.isEmpty {
+            infoParts.append("\(lang.t("public.deviceID")) \(pub.deviceID)")
+        }
+        if !pub.effectivePassword.isEmpty {
+            infoParts.append("\(lang.t("public.effectivePassword")) \(pub.effectivePassword)")
+        }
+        let showIdentity = !infoParts.isEmpty
+        viewerIdentityRow.isHidden = !showIdentity
+        viewerDivider.isHidden = !showIdentity
+        if showIdentity {
+            viewerIdentityLabel.stringValue = infoParts.joined(separator: " · ")
+            viewerCopyButton.configure(
+                title: lang.t(pub.copied ? "public.copied" : "public.copyInfo"),
+                leadingSymbol: pub.copied ? "checkmark" : "doc.on.doc"
+            )
+        }
         accessPassword.toolTip = lang.t("public.enter")
         accessPassword.placeholderString = lang.t("public.access")
         accessPassword.setAccessibilityLabel(lang.t("public.access"))

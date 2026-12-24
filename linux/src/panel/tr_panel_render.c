@@ -183,46 +183,146 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
         g->rectangle(cr, l->content_x, top, l->content_w, l->footer.y - top);
         g->clip(cr);
         g->translate(cr, 0, -scroll_y);
-        /* Connect to Remote Device card */
+        /* 1. Compact Connect to Remote Device card */
         tr_panel_draw_text_box(g, cr, "Connect to Remote Device",
                                l->content_x + (double)TR_OUTER_MARGIN + 2.0, l->share_title_y,
                                240.0, 20.0, &f_section, pal->fg_secondary);
         tr_panel_draw_card(g, cr, l->public_connect_card, pal);
+        if (st->public_device_id[0] || st->public_device_pw[0]) {
+            const char *active_pw = st->public_password[0] ? st->public_password : st->public_device_pw;
+            char info[160];
+            snprintf(info, sizeof(info), "ID %s · Password %s",
+                     st->public_device_id[0] ? st->public_device_id : "—",
+                     active_pw[0] ? active_pw : "—");
+            double ix = l->public_connect_card.x + 14.0;
+            double iw = l->public_copy_btn.x - ix - 10.0;
+            if (iw < 40.0) iw = 40.0;
+            tr_text_style_t f_id = { "JetBrains Mono, Monospace", 12.0, TR_PANGO_WEIGHT_MEDIUM, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_END };
+            tr_panel_draw_text_box(g, cr, info, ix, l->public_identity_y, iw, 20.0, &f_id, pal->fg);
+            bool pub_copied = (now_ms < st->public_copied_until_ms);
+            tr_panel_draw_secondary_btn(g, cr, l->public_copy_btn,
+                                        pub_copied ? "Copied" : "Copy Info",
+                                        false, hovered.kind == TR_HIT_PUBLIC_COPY,
+                                        pressed.kind == TR_HIT_PUBLIC_COPY, &f_pbtn, pal);
+            tr_panel_draw_hline(g, cr, l->public_connect_card.x + 14.0,
+                                l->public_connect_card.x + l->public_connect_card.w - 14.0,
+                                l->public_connect_card.y + 48.5, pal->divider);
+        }
+        const tr_text_style_t f_cinput = { "Inter, Sans", 13.0, TR_PANGO_WEIGHT_MEDIUM, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_MIDDLE };
         draw_text_field(g, cr, l->public_remote_id_box, st->public_remote_id,
                         "Remote device ID", false,
                         st->focus == TR_FOCUS_PUBLIC_REMOTE_ID, st->focus_select_all,
-                        hovered.kind == TR_HIT_PUBLIC_REMOTE_ID, &f_mono, pal);
+                        hovered.kind == TR_HIT_PUBLIC_REMOTE_ID, &f_cinput, pal);
         draw_text_field(g, cr, l->public_access_box, st->public_access,
-                        "Access password (optional)", true,
+                        "Access password", true,
                         st->focus == TR_FOCUS_PUBLIC_ACCESS, st->focus_select_all,
-                        hovered.kind == TR_HIT_PUBLIC_ACCESS, &f_mono, pal);
-        tr_panel_draw_text_box(g, cr, "My devices", l->public_rows[0].x, l->public_next.y,
-                               170, 22, &f_section, pal->fg_secondary);
-        tr_text_style_t centered = f_btn;
-        centered.align = TR_PANGO_ALIGN_CENTER;
-        tr_panel_draw_text_box(g, cr, st->public_peer_count > TR_PUBLIC_PAGE ? "Next page" : "Refresh",
-                               l->public_next.x, l->public_next.y, l->public_next.w, 22, &centered, pal->accent);
-        if (!st->public_peer_count)
-            tr_panel_draw_text_box(g, cr, st->public_list_error ? "Check saved server and key" : "No devices found",
-                                   l->public_rows[0].x, l->public_rows[0].y, l->public_rows[0].w, 26, &f_btn, pal->fg_muted);
-        for (int i = 0; i < TR_PUBLIC_PAGE && i + st->public_offset < st->public_peer_count; ++i) {
-            const tr_public_peer_t *peer = &st->public_peers[i + st->public_offset];
-            tr_rect_t row = l->public_rows[i];
-            char label[128];
-            snprintf(label, sizeof(label), "%s   %s", peer->id, peer->name);
-            bool hot = hovered.kind == TR_HIT_PUBLIC_PEER && hovered.peer_index == i + st->public_offset;
-            tr_panel_draw_text_box(g, cr, label, row.x, row.y, row.w - 80, row.h, &f_btn, hot ? pal->accent : pal->fg);
-            tr_panel_draw_text_box(g, cr, peer->online ? "Online" : "Offline", row.x + row.w - 80,
-                                   row.y, 80, row.h, &centered, peer->online ? pal->emerald_fg : pal->fg_muted);
-        }
-        bool c_hot = (hovered.kind == TR_HIT_PUBLIC_CONNECT);
-        bool c_prs = (pressed.kind == TR_HIT_PUBLIC_CONNECT);
-        tr_rgba_t c_bg = c_prs ? pal->accent_press : c_hot ? pal->accent_hover : pal->accent;
+                        hovered.kind == TR_HIT_PUBLIC_ACCESS, &f_cinput, pal);
+        bool c_busy = st->public_connecting;
+        bool c_hot = (!c_busy && hovered.kind == TR_HIT_PUBLIC_CONNECT);
+        bool c_prs = (!c_busy && pressed.kind == TR_HIT_PUBLIC_CONNECT);
+        tr_rgba_t c_bg = c_busy ? tr_panel_rgba_with_alpha(pal->accent, 0.55)
+                       : c_prs  ? pal->accent_press
+                       : c_hot  ? pal->accent_hover
+                                : pal->accent;
         tr_panel_draw_primary_btn_chrome(g, cr, l->public_connect_btn, 8.0, c_bg, pal);
-        tr_text_style_t f_cbtn = f_btn;
-        f_cbtn.align = TR_PANGO_ALIGN_CENTER;
-        tr_panel_draw_text_box(g, cr, "Connect", l->public_connect_btn.x, l->public_connect_btn.y,
+        const tr_text_style_t f_cbtn = { "Inter, Sans", 13.0, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_CENTER, TR_PANGO_ELLIPSIZE_END };
+        tr_panel_draw_text_box(g, cr, c_busy ? "..." : "Connect",
+                               l->public_connect_btn.x, l->public_connect_btn.y,
                                l->public_connect_btn.w, l->public_connect_btn.h, &f_cbtn, pal->accent_fg);
+        if (st->public_viewer_error[0]) {
+            tr_panel_draw_text_box(g, cr, st->public_viewer_error,
+                                   l->public_connect_card.x + 14.0, l->public_viewer_error_y,
+                                   l->public_connect_card.w - 28.0, 16.0, &f_sub, pal->destructive);
+        }
+
+        /* 2. My Devices section (shared peers_card style, above Public Server) */
+        tr_panel_draw_text_box(g, cr, "My Devices",
+                               l->content_x + (double)TR_OUTER_MARGIN + 2.0, l->peers_title_y,
+                               180.0, 20.0, &f_section, pal->fg_secondary);
+        tr_panel_draw_secondary_btn(g, cr, l->public_refresh_btn, "Refresh", false,
+                                    hovered.kind == TR_HIT_PUBLIC_REFRESH,
+                                    pressed.kind == TR_HIT_PUBLIC_REFRESH, &f_pbtn, pal);
+        tr_panel_draw_card(g, cr, l->peers_card, pal);
+        g->save(cr);
+        tr_panel_path_rounded_rect(g, cr, l->peers_card.x + 1.0, l->peers_card.y + (double)TR_PEERS_PAD_Y,
+                                   l->peers_card.w - 2.0, l->peers_card.h - 2.0 * (double)TR_PEERS_PAD_Y,
+                                   (double)TR_CARD_RADIUS - 3.0);
+        g->clip(cr);
+        if (st->public_peer_count == 0) {
+            tr_text_style_t f_empty = f_hint;
+            f_empty.align = TR_PANGO_ALIGN_CENTER;
+            tr_panel_draw_text_box(g, cr,
+                                   st->public_list_error ? "Device list unavailable" : "No devices found",
+                                   l->peers_card.x + 16.0, l->peers_card.y + l->peers_card.h * 0.5 - 12.0,
+                                   l->peers_card.w - 32.0, 24.0, &f_empty, pal->fg_muted);
+        } else {
+            for (int i = 0; i < st->public_peer_count; ++i) {
+                const tr_public_peer_t *peer = &st->public_peers[i];
+                tr_rect_t row = tr_panel_peer_row_rect(l, (size_t)i, 0.0);
+                bool row_hot = ((hovered.kind == TR_HIT_PUBLIC_PEER ||
+                                 hovered.kind == TR_HIT_PUBLIC_PEER_CONNECT ||
+                                 hovered.kind == TR_HIT_PUBLIC_PEER_REMOVE) &&
+                                hovered.peer_index == i);
+                if (row_hot) {
+                    tr_panel_set_color(g, cr, pal->hover);
+                    g->rectangle(cr, row.x, row.y, row.w, row.h);
+                    g->fill(cr);
+                }
+                if (i > 0) {
+                    tr_panel_draw_hline(g, cr, row.x + 60.0,
+                                        row.x + row.w - ((double)TR_CARD_PAD - 1.0),
+                                        row.y + 0.5, pal->divider);
+                }
+                double tile_x = row.x + ((double)TR_CARD_PAD - 1.0);
+                double tile_y = row.y + (row.h - 34.0) * 0.5;
+                tr_panel_fill_stroke_rounded_rect(g, cr, tile_x, tile_y, 34.0, 34.0, 9.0,
+                                                  peer->online ? pal->accent_bg : tr_panel_rgba_with_alpha(pal->fg, 0.05),
+                                                  tr_panel_rgba_make(0, 0, 0, 0), 0.0);
+                tr_panel_draw_icon_device(g, cr, tile_x + 17.0, tile_y + 17.0, true,
+                                          peer->online ? pal->accent_icon : pal->fg_muted);
+
+                tr_rect_t rem_btn = tr_panel_public_peer_remove_btn_rect(&row);
+                tr_rect_t con_btn = tr_panel_public_peer_connect_btn_rect(&row);
+                double right_limit = peer->online ? con_btn.x : rem_btn.x;
+                double text_x = row.x + 60.0;
+                double text_w = right_limit - text_x - 10.0;
+                if (text_w < 40.0) text_w = 40.0;
+
+                const char *title = peer->name[0] ? peer->name : peer->id;
+                tr_panel_draw_text_box(g, cr, title, text_x, row.y + 9.0, text_w, 21.0,
+                                       &f_peer, peer->online ? pal->fg : pal->fg_secondary);
+
+                char sub[128];
+                bool show_id = (peer->name[0] && strcmp(peer->name, peer->id) != 0);
+                snprintf(sub, sizeof(sub), "%s%s%s%s",
+                         peer->online ? "Online" : "Offline",
+                         show_id ? " · " : "",
+                         show_id ? peer->id : "",
+                         peer->is_recent ? " · Recent" : "");
+                tr_panel_draw_dot_label(g, cr, text_x, row.y + 29.0, text_w,
+                                        peer->online ? pal->emerald : pal->fg_muted,
+                                        peer->online ? pal->fg_secondary : pal->fg_muted,
+                                        sub, &f_sub);
+
+                if (peer->online) {
+                    bool cbtn_hot = (hovered.kind == TR_HIT_PUBLIC_PEER_CONNECT && hovered.peer_index == i);
+                    bool cbtn_prs = (pressed.kind == TR_HIT_PUBLIC_PEER_CONNECT && pressed.peer_index == i);
+                    tr_panel_draw_secondary_btn(g, cr, con_btn, "Connect", st->public_connecting,
+                                                cbtn_hot && !st->public_connecting,
+                                                cbtn_prs && !st->public_connecting, &f_pbtn, pal);
+                }
+                bool rbtn_hot = (hovered.kind == TR_HIT_PUBLIC_PEER_REMOVE && hovered.peer_index == i);
+                bool rbtn_prs = (pressed.kind == TR_HIT_PUBLIC_PEER_REMOVE && pressed.peer_index == i);
+                if (rbtn_hot || rbtn_prs) {
+                    tr_panel_fill_stroke_rounded_rect(g, cr, rem_btn.x, rem_btn.y, rem_btn.w, rem_btn.h, 8.0,
+                                                      rbtn_prs ? pal->press : pal->hover,
+                                                      pal->border, 1.0);
+                }
+                tr_panel_draw_icon_trash(g, cr, rem_btn.x + rem_btn.w * 0.5, rem_btn.y + rem_btn.h * 0.5,
+                                         rbtn_hot ? pal->destructive : pal->fg_muted);
+            }
+        }
+        g->restore(cr);
 
         /* Public Server card */
         tr_panel_draw_text_box(g, cr, "Public Server",
@@ -291,16 +391,6 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                                185.0, l->public_insecure_hit.h, &f_hint,
                                tls_hot ? pal->fg : pal->fg_secondary);
 
-        if (st->public_device_id[0] || st->public_device_pw[0]) {
-            const char *active_pw = st->public_password[0] ? st->public_password : st->public_device_pw;
-            char info[160];
-            snprintf(info, sizeof(info), "ID: %s   Password: %s",
-                     st->public_device_id[0] ? st->public_device_id : "—",
-                     active_pw[0] ? active_pw : "—");
-            tr_panel_draw_text_box(g, cr, info, lx, l->public_identity_y,
-                                   l->share_card.w - 2.0 * (double)TR_CARD_PAD, 20.0, &f_mono, pal->fg);
-        }
-
         bool s_hot = (hovered.kind == TR_HIT_PUBLIC_SAVE);
         bool s_prs = (pressed.kind == TR_HIT_PUBLIC_SAVE);
         tr_rgba_t s_bg = s_prs ? pal->accent_press : s_hot ? pal->accent_hover : pal->accent;
@@ -309,13 +399,19 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
         f_sbtn.align = TR_PANGO_ALIGN_CENTER;
         tr_panel_draw_text_box(g, cr, "Save & Connect", l->public_save_btn.x, l->public_save_btn.y,
                                l->public_save_btn.w, l->public_save_btn.h, &f_sbtn, pal->accent_fg);
-
-        bool pub_copied = (now_ms < st->public_copied_until_ms);
-        tr_panel_draw_secondary_btn(g, cr, l->public_copy_btn,
-                                    pub_copied ? "Copied" : "Copy Info",
-                                    false, hovered.kind == TR_HIT_PUBLIC_COPY,
-                                    pressed.kind == TR_HIT_PUBLIC_COPY, &f_pbtn, pal);
         g->restore(cr);
+        double pub_max_sc = tr_panel_max_scroll(l, 0);
+        if (pub_max_sc > 0.5) {
+            double view_h = l->footer.y - top;
+            double total_h = view_h + pub_max_sc;
+            double thumb_h = (view_h / total_h) * (view_h - 12.0);
+            if (thumb_h < 24.0) thumb_h = 24.0;
+            double frac = scroll_y / pub_max_sc;
+            double thumb_y = top + 6.0 + frac * (view_h - 12.0 - thumb_h);
+            tr_panel_path_rounded_rect(g, cr, l->content_x + l->content_w - 6.5, thumb_y, 3.5, thumb_h, 1.75);
+            tr_panel_set_color(g, cr, tr_panel_rgba_with_alpha(pal->fg, 0.22));
+            g->fill(cr);
+        }
         goto render_footer;
     }
 
@@ -713,6 +809,9 @@ render_footer: ;
     /* 9. In-panel Update Available modal sheet */
     if (st->update_sheet_open) {
         tr_panel_draw_update_sheet(g, cr, l, pal, st, hovered, pressed);
+    }
+    if (st->public_remove_open) {
+        tr_panel_draw_public_remove_sheet(g, cr, l, pal, st, hovered, pressed);
     }
 
     if (shadow_pad > 0) {

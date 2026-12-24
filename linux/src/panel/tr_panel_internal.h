@@ -158,6 +158,8 @@ typedef struct {
     bool public_target_enabled;
     char public_toast[96];
     bool public_viewing;
+    bool public_viewing_saved;
+    long public_http_code;
     char public_link[320];
 
     /* Non-blocking wl-copy / AI helper child watchers */

@@ -570,6 +570,7 @@ static void action_peer_copy_url(tr_wl_panel_t *p, int idx) {
 typedef struct {
     tr_wl_panel_t *panel;
     bool enable;
+    bool saved;
     char remote_id[16], access[128];
     tr_public_settings_t cfg;
 } tr_public_job_t;
@@ -598,18 +599,19 @@ static void *public_worker_main(void *arg) {
     tr_public_job_t *job = (tr_public_job_t *)arg;
     tr_wl_panel_t *p = job->panel;
     bool ok = true;
+    long http_code = 0;
     char toast[96] = {0};
 
     if (job->remote_id[0]) {
-        long code = tr_panel_public_login(job->cfg.server_url, job->remote_id, job->access,
+        http_code = tr_panel_public_login(job->cfg.server_url, job->remote_id, job->access,
                                           p->public_link, sizeof(p->public_link));
-        ok = code == 200;
+        ok = (http_code == 200);
         if (ok) {
-            char ids[50][16];
-            (void)tr_public_recent(job->cfg.server_url, job->remote_id, ids);
+            (void)tr_public_viewer_connected(job->cfg.server_url, job->remote_id,
+                                             job->saved ? NULL : job->access);
         }
         snprintf(toast, sizeof(toast), "%s", ok ? "Opening remote session..." :
-                 code == 401 ? "Device offline or incorrect password" : "Cannot sign in. Check HTTPS server");
+                 http_code == 401 ? "Device offline or incorrect password" : "Could not reach the HTTPS server");
     } else if (job->enable) {
         if (!tr_settings_save_public(&job->cfg)) {
             ok = false;
@@ -636,6 +638,7 @@ static void *public_worker_main(void *arg) {
     if (p->public_mu_init) {
         pthread_mutex_lock(&p->public_mu);
         p->public_ok = ok;
+        p->public_http_code = http_code;
         snprintf(p->public_toast, sizeof(p->public_toast), "%s", toast);
         p->public_done = true;
         pthread_mutex_unlock(&p->public_mu);
@@ -670,16 +673,34 @@ void tr_panel_poll_public_result(tr_wl_panel_t *p) {
     p->public_thread_active = false;
     if (p->public_viewing) {
         p->public_viewing = false;
+        p->state.public_connecting = false;
+        bool was_saved = p->public_viewing_saved;
+        p->public_viewing_saved = false;
         if (ok) {
             tr_panel_launch_url(p->public_link);
             memset(p->public_link, 0, sizeof(p->public_link));
             memset(p->state.public_access, 0, sizeof(p->state.public_access));
+            p->state.public_viewer_error[0] = '\0';
+            tr_panel_invalidate_refresh(p);
+            tr_panel_start_refresh_async(p);
+        } else {
+            snprintf(p->state.public_viewer_error, sizeof(p->state.public_viewer_error), "%s",
+                     toast[0] ? toast : "Could not reach the HTTPS server");
+            if (was_saved) {
+                p->scroll_y = 0;
+                p->state.focus = TR_FOCUS_PUBLIC_ACCESS;
+                p->state.focus_select_all = false;
+            }
         }
     } else if (ok) {
         p->state.public_enabled = target;
         p->state.public_status = target ? TR_PUBLIC_ONLINE : TR_PUBLIC_STOPPED;
         p->state.public_error[0] = '\0';
         p->state.public_dirty = false;
+        if (target) {
+            snprintf(p->state.public_saved_server_url, sizeof(p->state.public_saved_server_url),
+                     "%s", p->state.public_server_url);
+        }
         tr_panel_invalidate_refresh(p);
         tr_panel_start_refresh_async(p);
     } else {
@@ -761,62 +782,114 @@ static void action_public_apply(tr_wl_panel_t *p, bool enable) {
     }
 }
 
-static void action_public_connect_remote(tr_wl_panel_t *p) {
-    if (!is_valid_server_url(p->state.public_server_url)) {
-        tr_panel_show_toast(p, "Configure Server URL first", 2200);
-        p->state.focus = TR_FOCUS_PUBLIC_SERVER_URL;
-        p->dirty = true;
-        return;
-    }
-    char id[16];
+static void normalize_public_id_input(const char *src, char *out, size_t cap) {
     size_t n = 0;
-    for (const char *s = p->state.public_remote_id; *s; ++s) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!src) return;
+    for (const char *s = src; *s; ++s) {
         if (*s == ' ' || *s == '\t' || *s == '-') continue;
-        if (*s < '0' || *s > '9' || n >= 12) {
-            tr_panel_show_toast(p, "Device ID must be 6-12 digits", 2200);
+        if (*s < '0' || *s > '9' || n + 1 >= cap) {
+            out[0] = '\0';
             return;
         }
-        id[n++] = *s;
+        out[n++] = *s;
     }
-    id[n] = '\0';
+    out[n] = '\0';
+}
+
+static void action_public_connect_remote(tr_wl_panel_t *p, bool use_saved) {
+    if (p->public_thread_active || p->state.public_connecting) return;
+    if (!is_valid_server_url(p->state.public_server_url)) {
+        snprintf(p->state.public_viewer_error, sizeof(p->state.public_viewer_error),
+                 "Configure Server URL first");
+        p->scroll_y = tr_panel_max_scroll(&p->layout, 0);
+        p->state.focus = TR_FOCUS_PUBLIC_SERVER_URL;
+        tr_panel_relayout(p);
+        return;
+    }
+    if (use_saved) {
+        char norm_cur[256], norm_saved[256];
+        tr_public_viewer_normalize_server(p->state.public_server_url, norm_cur, sizeof(norm_cur));
+        tr_public_viewer_normalize_server(p->state.public_saved_server_url, norm_saved, sizeof(norm_saved));
+        if (norm_saved[0] && strcmp(norm_cur, norm_saved) != 0) {
+            snprintf(p->state.public_viewer_error, sizeof(p->state.public_viewer_error),
+                     "Save server settings before connecting");
+            p->scroll_y = 0;
+            tr_panel_relayout(p);
+            return;
+        }
+    }
+    char id[16];
+    normalize_public_id_input(p->state.public_remote_id, id, sizeof(id));
+    size_t n = strlen(id);
     if (n < 6) {
-        tr_panel_show_toast(p, "Device ID must be 6-12 digits", 2200);
+        snprintf(p->state.public_viewer_error, sizeof(p->state.public_viewer_error),
+                 "Device ID must be 6-12 digits");
+        p->scroll_y = 0;
         p->state.focus = TR_FOCUS_PUBLIC_REMOTE_ID;
-        p->dirty = true;
+        tr_panel_relayout(p);
         return;
     }
     char base[256];
-    snprintf(base, sizeof(base), "%s", p->state.public_server_url);
-    size_t blen = strlen(base);
-    while (blen > 0 && base[blen - 1] == '/') base[--blen] = '\0';
-    if (p->state.public_access[0]) {
-        if (p->cfg.fuzz_steps || p->public_thread_active || !p->public_mu_init) return;
+    tr_public_viewer_normalize_server(p->state.public_server_url, base, sizeof(base));
+    char pw_buf[128] = {0};
+    if (use_saved) {
+        if (!tr_public_viewer_password(base, id, pw_buf, sizeof(pw_buf))) {
+            snprintf(p->state.public_viewer_error, sizeof(p->state.public_viewer_error),
+                     "Enter access password");
+            p->scroll_y = 0;
+            p->state.focus = TR_FOCUS_PUBLIC_ACCESS;
+            tr_panel_relayout(p);
+            return;
+        }
+    } else if (p->state.public_access[0]) {
+        snprintf(pw_buf, sizeof(pw_buf), "%s", p->state.public_access);
+    }
+    if (pw_buf[0]) {
+        p->state.public_viewer_error[0] = '\0';
+        if (p->cfg.fuzz_steps) {
+            tr_panel_show_toast(p, "Opening remote session...", 1500);
+            tr_panel_relayout(p);
+            return;
+        }
+        if (!p->public_mu_init) return;
         if (strlen(base) + 56 >= 296) {
-            tr_panel_show_toast(p, "Server URL too long", 1800);
+            snprintf(p->state.public_viewer_error, sizeof(p->state.public_viewer_error),
+                     "Server URL too long");
+            tr_panel_relayout(p);
             return;
         }
         tr_public_job_t *job = calloc(1, sizeof(*job));
         if (!job) return;
         job->panel = p;
+        job->saved = use_saved;
         snprintf(job->cfg.server_url, sizeof(job->cfg.server_url), "%s", base);
         snprintf(job->remote_id, sizeof(job->remote_id), "%s", id);
-        snprintf(job->access, sizeof(job->access), "%s", p->state.public_access);
+        snprintf(job->access, sizeof(job->access), "%s", pw_buf);
         p->public_done = false;
         if (pthread_create(&p->public_thread, NULL, public_worker_main, job) == 0) {
             p->public_thread_active = p->public_viewing = true;
+            p->public_viewing_saved = use_saved;
+            p->state.public_connecting = true;
             tr_panel_show_toast(p, "Signing in...", 1500);
+            tr_panel_relayout(p);
         } else {
             free(job);
-            tr_panel_show_toast(p, "Unable to start sign-in", 1800);
+            snprintf(p->state.public_viewer_error, sizeof(p->state.public_viewer_error),
+                     "Unable to start sign-in");
+            tr_panel_relayout(p);
         }
         return;
     }
+    p->state.public_viewer_error[0] = '\0';
     char url[300];
     snprintf(url, sizeof(url), "%s/_login?id=%s", base, id);
     if (p->cfg.fuzz_steps == 0) {
         tr_panel_launch_url(url);
     }
     tr_panel_show_toast(p, "Opening remote session...", 1800);
+    tr_panel_relayout(p);
 }
 
 static void action_public_copy_info(tr_wl_panel_t *p) {
@@ -879,13 +952,13 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
             p->scroll_y = 0;
             p->state.share_tab = TR_TAB_PUBLIC;
             if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_PUBLIC);
+            if (p->cfg.fuzz_steps == 0) tr_panel_start_refresh_async(p);
             tr_panel_relayout(p);
         }
         break;
-    case TR_HIT_PUBLIC_NEXT:
-        p->state.public_offset += TR_PUBLIC_PAGE;
-        if (p->state.public_offset >= p->state.public_peer_count) p->state.public_offset = 0;
+    case TR_HIT_PUBLIC_REFRESH:
         if (!p->cfg.fuzz_steps) tr_panel_start_refresh_async(p);
+        tr_panel_show_toast(p, "Refreshing devices...", 1200);
         p->dirty = true;
         break;
     case TR_HIT_PUBLIC_PEER:
@@ -893,11 +966,77 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         snprintf(p->state.public_remote_id, sizeof(p->state.public_remote_id), "%s",
                  p->state.public_peers[hit.peer_index].id);
         memset(p->state.public_access, 0, sizeof(p->state.public_access));
+        p->state.public_viewer_error[0] = '\0';
+        p->scroll_y = 0;
         /* fall through */
     case TR_HIT_PUBLIC_ACCESS:
         p->state.focus = TR_FOCUS_PUBLIC_ACCESS;
         p->state.focus_select_all = false;
-        p->dirty = true;
+        tr_panel_relayout(p);
+        break;
+    case TR_HIT_PUBLIC_PEER_CONNECT:
+        if (hit.peer_index < 0 || hit.peer_index >= p->state.public_peer_count) break;
+        if (p->public_thread_active || p->state.public_connecting) break;
+        snprintf(p->state.public_remote_id, sizeof(p->state.public_remote_id), "%s",
+                 p->state.public_peers[hit.peer_index].id);
+        memset(p->state.public_access, 0, sizeof(p->state.public_access));
+        p->state.public_viewer_error[0] = '\0';
+        action_public_connect_remote(p, true);
+        break;
+    case TR_HIT_PUBLIC_PEER_REMOVE:
+        if (hit.peer_index < 0 || hit.peer_index >= p->state.public_peer_count) break;
+        if (p->public_thread_active || p->state.public_connecting) break;
+        p->state.public_remove_open = true;
+        snprintf(p->state.public_remove_id, sizeof(p->state.public_remove_id), "%s",
+                 p->state.public_peers[hit.peer_index].id);
+        snprintf(p->state.public_remove_name, sizeof(p->state.public_remove_name), "%s",
+                 p->state.public_peers[hit.peer_index].name[0]
+                     ? p->state.public_peers[hit.peer_index].name
+                     : p->state.public_peers[hit.peer_index].id);
+        tr_panel_relayout(p);
+        break;
+    case TR_HIT_PUBLIC_REMOVE_CONFIRM:
+        if (p->state.public_remove_open) {
+            const char *srv = p->state.public_saved_server_url[0]
+                                  ? p->state.public_saved_server_url
+                                  : p->state.public_server_url;
+            if (p->cfg.fuzz_steps == 0 && p->state.public_remove_id[0]) {
+                (void)tr_public_viewer_remove(srv, p->state.public_remove_id);
+            }
+            for (int i = 0; i < p->state.public_peer_count; ++i) {
+                if (strcmp(p->state.public_peers[i].id, p->state.public_remove_id) == 0) {
+                    for (int j = i; j + 1 < p->state.public_peer_count; ++j) {
+                        p->state.public_peers[j] = p->state.public_peers[j + 1];
+                    }
+                    p->state.public_peer_count--;
+                    break;
+                }
+            }
+            char cur_id[16];
+            normalize_public_id_input(p->state.public_remote_id, cur_id, sizeof(cur_id));
+            if (cur_id[0] && strcmp(cur_id, p->state.public_remove_id) == 0) {
+                p->state.public_remote_id[0] = '\0';
+                p->state.public_access[0] = '\0';
+                p->state.public_viewer_error[0] = '\0';
+            }
+            p->state.public_remove_open = false;
+            p->state.public_remove_id[0] = '\0';
+            p->state.public_remove_name[0] = '\0';
+            if (p->cfg.fuzz_steps == 0) {
+                tr_panel_invalidate_refresh(p);
+                tr_panel_start_refresh_async(p);
+            }
+            tr_panel_relayout(p);
+        }
+        break;
+    case TR_HIT_PUBLIC_REMOVE_CANCEL:
+    case TR_HIT_PUBLIC_REMOVE_BACKDROP:
+        if (p->state.public_remove_open) {
+            p->state.public_remove_open = false;
+            p->state.public_remove_id[0] = '\0';
+            p->state.public_remove_name[0] = '\0';
+            tr_panel_relayout(p);
+        }
         break;
     case TR_HIT_PUBLIC_REMOTE_ID:
         p->state.focus = TR_FOCUS_PUBLIC_REMOTE_ID;
@@ -934,7 +1073,7 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         action_public_copy_info(p);
         break;
     case TR_HIT_PUBLIC_CONNECT:
-        action_public_connect_remote(p);
+        action_public_connect_remote(p, false);
         break;
     case TR_HIT_COPY_BTN:
     case TR_HIT_QR_BADGE:

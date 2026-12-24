@@ -503,7 +503,46 @@ static void test_settings_persistence(void) {
     CHECK(tr_public_recent(pub_out.server_url, "00123456", recent) == 1);
     CHECK(tr_public_recent("https://other.example", NULL, recent) == 0);
     CHECK(tr_public_recent(pub_out.server_url, NULL, recent) == 1 && !strcmp(recent[0], "00123456"));
+
+    /* Per-server viewer store: saved passwords, recent ordering, removal, and restore */
+    char norm_srv[256];
+    tr_public_viewer_normalize_server("  https://192.227.221.225/// ", norm_srv, sizeof(norm_srv));
+    CHECK(strcmp(norm_srv, "https://192.227.221.225") == 0);
+
+    tr_public_viewer_lists_t vlists;
+    tr_public_viewer_load("https://192.227.221.225/", &vlists);
+    CHECK(vlists.recent_count == 1 && strcmp(vlists.recent[0], "00123456") == 0);
+
+    CHECK(tr_public_viewer_connected("https://192.227.221.225/", "123456789", "p@ss\\w\"ord"));
+    CHECK(tr_public_viewer_connected("https://192.227.221.225", "987654321", "second-pw"));
+    CHECK(tr_public_viewer_connected("https://192.227.221.225", "123456789", NULL));
+    char saved_pw[128];
+    CHECK(tr_public_viewer_password("https://192.227.221.225/", "123456789", saved_pw, sizeof(saved_pw)));
+    CHECK(strcmp(saved_pw, "p@ss\\w\"ord") == 0);
+    CHECK(!tr_public_viewer_password("https://other.example", "123456789", saved_pw, sizeof(saved_pw)));
+    tr_public_viewer_load("https://192.227.221.225", &vlists);
+    CHECK(vlists.recent_count == 3 && strcmp(vlists.recent[0], "123456789") == 0 &&
+          strcmp(vlists.recent[1], "987654321") == 0 &&
+          strcmp(vlists.recent[2], "00123456") == 0);
+
+    CHECK(tr_public_viewer_remove("https://192.227.221.225/", "123456789"));
+    CHECK(!tr_public_viewer_password("https://192.227.221.225", "123456789", saved_pw, sizeof(saved_pw)));
+    tr_public_viewer_load("https://192.227.221.225", &vlists);
+    CHECK(vlists.recent_count == 2 && strcmp(vlists.recent[0], "987654321") == 0 &&
+          strcmp(vlists.recent[1], "00123456") == 0);
+    CHECK(vlists.removed_count == 1 && strcmp(vlists.removed[0], "123456789") == 0);
+
+    CHECK(tr_public_viewer_connected("https://192.227.221.225", "123456789", "new-pw"));
+    CHECK(tr_public_viewer_password("https://192.227.221.225", "123456789", saved_pw, sizeof(saved_pw)));
+    CHECK(strcmp(saved_pw, "new-pw") == 0);
+    tr_public_viewer_load("https://192.227.221.225", &vlists);
+    CHECK(vlists.removed_count == 0 && vlists.recent_count == 3 && strcmp(vlists.recent[0], "123456789") == 0);
+
     char pub_env[512], pub_env_lock[512];
+    snprintf(pub_env, sizeof(pub_env), "%s/public.viewer.json", settings_dir);
+    snprintf(pub_env_lock, sizeof(pub_env_lock), "%s/public.viewer.json.lock", settings_dir);
+    unlink(pub_env);
+    unlink(pub_env_lock);
     snprintf(pub_env, sizeof(pub_env), "%s/public.recent", settings_dir);
     snprintf(pub_env_lock, sizeof(pub_env_lock), "%s/public.recent.lock", settings_dir);
     unlink(pub_env);

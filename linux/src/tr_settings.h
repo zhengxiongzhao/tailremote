@@ -59,6 +59,19 @@ bool tr_settings_load_public_identity(char *id_out, size_t id_cap, char *pw_out,
 /* Server-scoped viewer history contains device IDs only. */
 size_t tr_public_recent(const char *server, const char *add, char ids[50][16]);
 
+typedef struct {
+    char recent[50][16];
+    size_t recent_count;
+    char removed[128][16];
+    size_t removed_count;
+} tr_public_viewer_lists_t;
+
+void tr_public_viewer_normalize_server(const char *server, char *out, size_t cap);
+void tr_public_viewer_load(const char *server, tr_public_viewer_lists_t *out);
+bool tr_public_viewer_password(const char *server, const char *id, char *out, size_t cap);
+bool tr_public_viewer_connected(const char *server, const char *id, const char *new_password);
+bool tr_public_viewer_remove(const char *server, const char *id);
+
 #ifdef __cplusplus
 }
 #endif

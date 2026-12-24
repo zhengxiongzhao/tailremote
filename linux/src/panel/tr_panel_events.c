@@ -19,7 +19,8 @@
 
 static bool hit_is_interactive(tr_hit_t h) {
     return h.kind != TR_HIT_NONE && h.kind != TR_HIT_HEADER_DRAG &&
-           h.kind != TR_HIT_UPDATE_SHEET_CARD && h.kind != TR_HIT_UPDATE_SHEET_BACKDROP;
+           h.kind != TR_HIT_UPDATE_SHEET_CARD && h.kind != TR_HIT_UPDATE_SHEET_BACKDROP &&
+           h.kind != TR_HIT_PUBLIC_REMOVE_CARD && h.kind != TR_HIT_PUBLIC_REMOVE_BACKDROP;
 }
 
 static bool hit_equal(tr_hit_t a, tr_hit_t b) {
@@ -703,6 +704,15 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
         }
     }
 
+    if (p->state.public_remove_open) {
+        if (key == TR_KEY_ESC) {
+            tr_panel_handle_click(p, (tr_hit_t){ TR_HIT_PUBLIC_REMOVE_CANCEL, -1 });
+        } else if (key == TR_KEY_ENTER || key == TR_KEY_KPENTER) {
+            tr_panel_handle_click(p, (tr_hit_t){ TR_HIT_PUBLIC_REMOVE_CONFIRM, -1 });
+        }
+        return;
+    }
+
     if (!p->state.update_sheet_open && p->state.share_tab == TR_TAB_PUBLIC &&
         p->state.focus >= TR_FOCUS_PUBLIC_REMOTE_ID) {
         size_t fcap = 0;
@@ -742,6 +752,10 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                 fbuf[0] = '\0';
                 p->state.focus_select_all = false;
                 if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
+                else if (p->state.public_viewer_error[0]) {
+                    p->state.public_viewer_error[0] = '\0';
+                    tr_panel_relayout(p);
+                }
                 p->dirty = true;
                 return;
             }
@@ -752,6 +766,10 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                     p->state.focus_select_all = false;
                     append_text_to_field(fbuf, fcap, digits_only, clip);
                     if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
+                    else if (p->state.public_viewer_error[0]) {
+                        p->state.public_viewer_error[0] = '\0';
+                        tr_panel_relayout(p);
+                    }
                     p->dirty = true;
                 } else {
                     tr_panel_show_toast(p, "Clipboard empty or wl-paste missing", 1800);
@@ -771,6 +789,10 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                     fbuf[len] = '\0';
                 }
                 if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
+                else if (p->state.public_viewer_error[0]) {
+                    p->state.public_viewer_error[0] = '\0';
+                    tr_panel_relayout(p);
+                }
                 p->dirty = true;
                 return;
             }
@@ -788,6 +810,10 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                     p->state.focus_select_all = false;
                     append_text_to_field(fbuf, fcap, digits_only, utf8);
                     if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
+                    else if (p->state.public_viewer_error[0]) {
+                        p->state.public_viewer_error[0] = '\0';
+                        tr_panel_relayout(p);
+                    }
                     p->dirty = true;
                     return;
                 }

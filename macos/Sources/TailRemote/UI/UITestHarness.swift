@@ -180,6 +180,8 @@ enum UITestHarness {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         check(abs(win.frame.width - 800) < 1, "smoke-public-wide-after-layout")
         check(abs(vc.remoteID.frame.midY - vc.accessPassword.frame.midY) < 1, "smoke-compact-row")
+        check(abs((vc.remoteID.superview?.frame.height ?? 0) - vc.connectButton.frame.height) < 1, "smoke-connect-input-height")
+        check(abs((vc.accessPassword.superview?.frame.height ?? 0) - vc.connectButton.frame.height) < 1, "smoke-connect-access-height")
         let wideID = vc.remoteID.frame.width
         resize(win, height: HubTheme.minHeight, width: HubTheme.minWidth)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))

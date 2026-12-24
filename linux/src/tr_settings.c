@@ -625,3 +625,281 @@ size_t tr_public_recent(const char *server, const char *add, char ids[50][16]) {
     }
     return count;
 }
+
+static bool is_valid_public_id(const char *id) {
+    if (!id) return false;
+    size_t n = strlen(id);
+    return n >= 6 && n <= 12 && strspn(id, "0123456789") == n;
+}
+
+void tr_public_viewer_normalize_server(const char *server, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!server) return;
+    while (*server == ' ' || *server == '\t' || *server == '\r' || *server == '\n') ++server;
+    size_t len = strlen(server);
+    while (len > 0 && (server[len - 1] == ' ' || server[len - 1] == '\t' ||
+                       server[len - 1] == '\r' || server[len - 1] == '\n' ||
+                       server[len - 1] == '/')) {
+        --len;
+    }
+    if (len >= cap) len = cap - 1;
+    memcpy(out, server, len);
+    out[len] = '\0';
+}
+
+static tr_jv_t *read_viewer_doc(const char *path) {
+    if (!path || !path[0] || !verify_or_repair_parent_dir(path, false)) return NULL;
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid()) {
+        close(fd);
+        return NULL;
+    }
+    if ((st.st_mode & 0777) != 0600) {
+        (void)fchmod(fd, 0600);
+    }
+    enum { kMaxBytes = 131072 };
+    char *buf = (char *)malloc(kMaxBytes);
+    if (!buf) {
+        close(fd);
+        return NULL;
+    }
+    size_t n = 0;
+    while (n < (size_t)(kMaxBytes - 1)) {
+        ssize_t r = read(fd, buf + n, (size_t)(kMaxBytes - 1) - n);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (r == 0) break;
+        n += (size_t)r;
+    }
+    close(fd);
+    if (n == 0) {
+        free(buf);
+        return NULL;
+    }
+    buf[n] = '\0';
+    tr_jv_t *root = tr_json_parse(buf, n);
+    free(buf);
+    if (!tr_jv_is_obj(root)) {
+        tr_json_free(root);
+        return NULL;
+    }
+    return root;
+}
+
+static bool list_contains_id(const char ids[][16], size_t count, const char *id) {
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(ids[i], id) == 0) return true;
+    }
+    return false;
+}
+
+static void parse_viewer_server_entry(const tr_jv_t *srv, tr_public_viewer_lists_t *lists) {
+    memset(lists, 0, sizeof(*lists));
+    if (!tr_jv_is_obj(srv)) return;
+    const tr_jv_t *rec = tr_jv_get(srv, "recent");
+    if (tr_jv_is_arr(rec)) {
+        size_t n = tr_jv_len(rec);
+        for (size_t i = 0; i < n && lists->recent_count < 50; ++i) {
+            const char *id = tr_jv_str(tr_jv_at(rec, i), NULL);
+            if (is_valid_public_id(id) && !list_contains_id(lists->recent, lists->recent_count, id)) {
+                snprintf(lists->recent[lists->recent_count++], 16, "%s", id);
+            }
+        }
+    }
+    const tr_jv_t *rem = tr_jv_get(srv, "removed");
+    if (tr_jv_is_arr(rem)) {
+        size_t n = tr_jv_len(rem);
+        for (size_t i = 0; i < n && lists->removed_count < 128; ++i) {
+            const char *id = tr_jv_str(tr_jv_at(rem, i), NULL);
+            if (is_valid_public_id(id) && !list_contains_id(lists->removed, lists->removed_count, id)) {
+                snprintf(lists->removed[lists->removed_count++], 16, "%s", id);
+            }
+        }
+    }
+}
+
+void tr_public_viewer_load(const char *server, tr_public_viewer_lists_t *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    char norm[256];
+    tr_public_viewer_normalize_server(server, norm, sizeof(norm));
+    if (!norm[0]) return;
+
+    char path[PATH_MAX];
+    bool has_entry = false;
+    if (settings_sibling_path("public.viewer.json", path, sizeof(path))) {
+        tr_jv_t *root = read_viewer_doc(path);
+        const tr_jv_t *servers = tr_jv_get(root, "servers");
+        const tr_jv_t *srv = tr_jv_get(servers, norm);
+        if (tr_jv_is_obj(srv)) {
+            has_entry = true;
+            parse_viewer_server_entry(srv, out);
+        }
+        tr_json_free(root);
+    }
+    if (!has_entry) {
+        char legacy[50][16];
+        size_t n = tr_public_recent(norm, NULL, legacy);
+        for (size_t i = 0; i < n && out->recent_count < 50; ++i) {
+            if (!list_contains_id(out->removed, out->removed_count, legacy[i]) &&
+                !list_contains_id(out->recent, out->recent_count, legacy[i])) {
+                snprintf(out->recent[out->recent_count++], 16, "%s", legacy[i]);
+            }
+        }
+    }
+}
+
+bool tr_public_viewer_password(const char *server, const char *id, char *out, size_t cap) {
+    if (out && cap > 0) out[0] = '\0';
+    if (!out || cap == 0 || !is_valid_public_id(id)) return false;
+    char norm[256];
+    tr_public_viewer_normalize_server(server, norm, sizeof(norm));
+    if (!norm[0]) return false;
+
+    char path[PATH_MAX];
+    if (!settings_sibling_path("public.viewer.json", path, sizeof(path))) return false;
+    tr_jv_t *root = read_viewer_doc(path);
+    const tr_jv_t *servers = tr_jv_get(root, "servers");
+    const tr_jv_t *srv = tr_jv_get(servers, norm);
+    const tr_jv_t *pws = tr_jv_get(srv, "passwords");
+    const char *pw = tr_jv_str(tr_jv_get(pws, id), NULL);
+    bool ok = (pw && pw[0] != '\0' && strlen(pw) < cap);
+    if (ok) snprintf(out, cap, "%s", pw);
+    tr_json_free(root);
+    return ok;
+}
+
+static void jb_write_viewer_server(tr_jb_t *jb, const char *srv_key,
+                                   const tr_public_viewer_lists_t *lists,
+                                   const tr_jv_t *old_pws,
+                                   const char *set_id, const char *set_pw,
+                                   const char *del_id) {
+    tr_jb_kv_obj_begin(jb, srv_key);
+    tr_jb_kv_arr_begin(jb, "recent");
+    for (size_t i = 0; i < lists->recent_count; ++i) {
+        tr_jb_str(jb, lists->recent[i]);
+    }
+    tr_jb_arr_end(jb);
+    tr_jb_kv_arr_begin(jb, "removed");
+    for (size_t i = 0; i < lists->removed_count; ++i) {
+        tr_jb_str(jb, lists->removed[i]);
+    }
+    tr_jb_arr_end(jb);
+    tr_jb_kv_obj_begin(jb, "passwords");
+    if (tr_jv_is_obj(old_pws)) {
+        for (size_t i = 0; i < old_pws->u.obj.count; ++i) {
+            const char *k = old_pws->u.obj.pairs[i].key;
+            const tr_jv_t *v = old_pws->u.obj.pairs[i].val;
+            if (!k || !is_valid_public_id(k) || !tr_jv_is_str(v) || !v->u.str.s[0]) continue;
+            if (del_id && strcmp(k, del_id) == 0) continue;
+            if (set_id && set_pw && strcmp(k, set_id) == 0) continue;
+            tr_jb_kv_str(jb, k, v->u.str.s);
+        }
+    }
+    if (set_id && set_pw && set_pw[0]) {
+        tr_jb_kv_str(jb, set_id, set_pw);
+    }
+    tr_jb_obj_end(jb);
+    tr_jb_obj_end(jb);
+}
+
+static bool update_viewer_store(const char *server, const char *id,
+                                const char *new_password, bool is_remove) {
+    if (!is_valid_public_id(id)) return false;
+    char norm[256];
+    tr_public_viewer_normalize_server(server, norm, sizeof(norm));
+    if (!norm[0]) return false;
+
+    char path[PATH_MAX];
+    if (!settings_sibling_path("public.viewer.json", path, sizeof(path))) return false;
+    int lock_fd = tr_settings_lock_acquire(path);
+    if (lock_fd < 0) return false;
+
+    tr_jv_t *root = read_viewer_doc(path);
+    const tr_jv_t *servers = tr_jv_get(root, "servers");
+    const tr_jv_t *cur_srv = tr_jv_get(servers, norm);
+
+    tr_public_viewer_lists_t lists;
+    if (tr_jv_is_obj(cur_srv)) {
+        parse_viewer_server_entry(cur_srv, &lists);
+    } else {
+        memset(&lists, 0, sizeof(lists));
+        char legacy[50][16];
+        size_t n = tr_public_recent(norm, NULL, legacy);
+        for (size_t i = 0; i < n && lists.recent_count < 50; ++i) {
+            if (!list_contains_id(lists.recent, lists.recent_count, legacy[i])) {
+                snprintf(lists.recent[lists.recent_count++], 16, "%s", legacy[i]);
+            }
+        }
+    }
+
+    tr_public_viewer_lists_t next;
+    memset(&next, 0, sizeof(next));
+    if (is_remove) {
+        for (size_t i = 0; i < lists.recent_count; ++i) {
+            if (strcmp(lists.recent[i], id) != 0) {
+                snprintf(next.recent[next.recent_count++], 16, "%s", lists.recent[i]);
+            }
+        }
+        for (size_t i = 0; i < lists.removed_count; ++i) {
+            snprintf(next.removed[next.removed_count++], 16, "%s", lists.removed[i]);
+        }
+        if (!list_contains_id(next.removed, next.removed_count, id) && next.removed_count < 128) {
+            snprintf(next.removed[next.removed_count++], 16, "%s", id);
+        }
+    } else {
+        snprintf(next.recent[next.recent_count++], 16, "%s", id);
+        for (size_t i = 0; i < lists.recent_count && next.recent_count < 50; ++i) {
+            if (strcmp(lists.recent[i], id) != 0) {
+                snprintf(next.recent[next.recent_count++], 16, "%s", lists.recent[i]);
+            }
+        }
+        for (size_t i = 0; i < lists.removed_count; ++i) {
+            if (strcmp(lists.removed[i], id) != 0) {
+                snprintf(next.removed[next.removed_count++], 16, "%s", lists.removed[i]);
+            }
+        }
+    }
+
+    tr_jb_t jb;
+    tr_jb_init(&jb, 512);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_obj_begin(&jb, "servers");
+    if (tr_jv_is_obj(servers)) {
+        for (size_t i = 0; i < servers->u.obj.count; ++i) {
+            const char *k = servers->u.obj.pairs[i].key;
+            const tr_jv_t *v = servers->u.obj.pairs[i].val;
+            if (!k || !k[0] || strcmp(k, norm) == 0 || !tr_jv_is_obj(v)) continue;
+            tr_public_viewer_lists_t other;
+            parse_viewer_server_entry(v, &other);
+            jb_write_viewer_server(&jb, k, &other, tr_jv_get(v, "passwords"), NULL, NULL, NULL);
+        }
+    }
+    jb_write_viewer_server(&jb, norm, &next, tr_jv_get(cur_srv, "passwords"),
+                           is_remove ? NULL : id,
+                           is_remove ? NULL : new_password,
+                           is_remove ? id : NULL);
+    tr_jb_obj_end(&jb);
+    tr_jb_obj_end(&jb);
+
+    size_t len = 0;
+    char *json = tr_jb_take(&jb, &len);
+    tr_json_free(root);
+    bool ok = json && tr_settings_write_atomic_0600(path, json, len);
+    free(json);
+    tr_settings_lock_release(lock_fd);
+    return ok;
+}
+
+bool tr_public_viewer_connected(const char *server, const char *id, const char *new_password) {
+    return update_viewer_store(server, id, new_password, false);
+}
+
+bool tr_public_viewer_remove(const char *server, const char *id) {
+    return update_viewer_store(server, id, NULL, true);
+}

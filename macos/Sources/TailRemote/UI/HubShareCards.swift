@@ -643,7 +643,6 @@ final class DirectShareCard: NSObject {
 final class PublicShareCard: NSObject {
     let view = NSView()
     var onSave: ((PublicServerConfig) -> Void)?
-    var onCopyInfo: (() -> Void)?
 
     private let iconBadge = IconBadge(
         size: 40,
@@ -664,9 +663,7 @@ final class PublicShareCard: NSObject {
     private let passwordLabel = HubTheme.makeLabel("", size: 12, weight: .medium, color: .secondaryLabelColor)
     private let passwordField = NSSecureTextField()
     private let insecureTLSCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let identityLabel = HubTheme.makeLabel("", size: 12, weight: .medium, monospaced: true, color: .labelColor, singleLine: false)
     private let saveButton = ModernButton(variant: .primary, compact: false)
-    private let copyButton = ModernButton(variant: .secondary, compact: false)
 
     private var lastSyncedConfig: PublicServerConfig?
 
@@ -693,15 +690,11 @@ final class PublicShareCard: NSObject {
         insecureTLSCheckbox.translatesAutoresizingMaskIntoConstraints = false
         insecureTLSCheckbox.font = NSFont.systemFont(ofSize: 12)
 
-        identityLabel.isSelectable = true
-        identityLabel.isHidden = true
-
         saveButton.onClick = { [weak self] in self?.submit(enabled: true) }
-        copyButton.onClick = { [weak self] in self?.onCopyInfo?() }
-        let buttonRow = HubTheme.makeStack([saveButton, copyButton, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        let buttonRow = HubTheme.makeStack([saveButton, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY, spacing: 8)
 
         let formStack = HubTheme.makeStack(
-            [HubTheme.makeDivider(alpha: 0.45)] + rows + [insecureTLSCheckbox, identityLabel, buttonRow],
+            [HubTheme.makeDivider(alpha: 0.45)] + rows + [insecureTLSCheckbox, buttonRow],
             orientation: .vertical,
             alignment: .width,
             spacing: 10
@@ -740,10 +733,6 @@ final class PublicShareCard: NSObject {
         passwordField.placeholderString = lang.t("public.passwordPlaceholder")
         insecureTLSCheckbox.title = lang.t("public.insecureTLS")
         saveButton.configure(title: lang.t("public.saveConnect"))
-        copyButton.configure(
-            title: lang.t(pub.copied ? "public.copied" : "public.copyInfo"),
-            leadingSymbol: pub.copied ? "checkmark" : "doc.on.doc"
-        )
 
         if lastSyncedConfig != pub.config {
             lastSyncedConfig = pub.config
@@ -774,21 +763,6 @@ final class PublicShareCard: NSObject {
             subtitleLabel.stringValue = lang.t("public.inactive")
             subtitleLabel.textColor = .secondaryLabelColor
         }
-
-        var infoParts: [String] = []
-        if !pub.deviceID.isEmpty {
-            infoParts.append("\(lang.t("public.deviceID")): \(pub.deviceID)")
-        }
-        if !pub.effectivePassword.isEmpty {
-            infoParts.append("\(lang.t("public.effectivePassword")): \(pub.effectivePassword)")
-        }
-        if infoParts.isEmpty {
-            identityLabel.isHidden = true
-        } else {
-            identityLabel.stringValue = infoParts.joined(separator: "   ")
-            identityLabel.isHidden = false
-        }
-        copyButton.isEnabled = !pub.config.serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pub.deviceID.isEmpty
     }
 
     private func currentDraftConfig(enabled: Bool) -> PublicServerConfig {

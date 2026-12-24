@@ -242,7 +242,9 @@ typedef enum {
     TR_HIT_PUBLIC_REMOTE_ID,
     TR_HIT_PUBLIC_ACCESS,
     TR_HIT_PUBLIC_PEER,
-    TR_HIT_PUBLIC_NEXT,
+    TR_HIT_PUBLIC_PEER_CONNECT,
+    TR_HIT_PUBLIC_PEER_REMOVE,
+    TR_HIT_PUBLIC_REFRESH,
     TR_HIT_PUBLIC_CONNECT,
     TR_HIT_PUBLIC_TOGGLE,
     TR_HIT_PUBLIC_SERVER_URL,
@@ -251,6 +253,10 @@ typedef enum {
     TR_HIT_PUBLIC_INSECURE_TLS,
     TR_HIT_PUBLIC_SAVE,
     TR_HIT_PUBLIC_COPY,
+    TR_HIT_PUBLIC_REMOVE_BACKDROP,
+    TR_HIT_PUBLIC_REMOVE_CARD,
+    TR_HIT_PUBLIC_REMOVE_CONFIRM,
+    TR_HIT_PUBLIC_REMOVE_CANCEL,
     TR_HIT_FOOTER_VERSION,
     TR_HIT_FOOTER_UPDATE,
     TR_HIT_LAUNCH_LOGIN,
@@ -296,8 +302,10 @@ typedef struct {
     tr_rect_t direct_qr;
     /* Public Server tab controls */
     tr_rect_t public_connect_card;
-    tr_rect_t public_remote_id_box, public_access_box, public_next, public_rows[TR_PUBLIC_PAGE];
+    tr_rect_t public_remote_id_box, public_access_box;
     tr_rect_t public_connect_btn;
+    double public_viewer_error_y;
+    tr_rect_t public_refresh_btn;
     double public_server_title_y;
     tr_rect_t public_toggle;
     tr_rect_t public_server_box;
@@ -308,6 +316,9 @@ typedef struct {
     double public_identity_y;
     tr_rect_t public_save_btn;
     tr_rect_t public_copy_btn;
+    tr_rect_t public_remove_card;
+    tr_rect_t public_remove_confirm_btn;
+    tr_rect_t public_remove_cancel_btn;
 
     double peers_title_y;
     tr_rect_t peers_card;
@@ -340,6 +351,8 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
 tr_rect_t tr_panel_peer_row_rect(const tr_layout_t *l, size_t idx, double scroll_y);
 tr_rect_t tr_panel_peer_action_btn_rect(const tr_rect_t *row);
 tr_rect_t tr_panel_peer_name_hit_rect(const tr_rect_t *row, const tr_rect_t *btn);
+tr_rect_t tr_panel_public_peer_remove_btn_rect(const tr_rect_t *row);
+tr_rect_t tr_panel_public_peer_connect_btn_rect(const tr_rect_t *row);
 double tr_panel_max_scroll(const tr_layout_t *l, size_t peer_count);
 tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
                            double scroll_y, double x, double y);
@@ -373,6 +386,8 @@ void tr_panel_draw_checkbox(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,
                             bool checked, bool hovered, const tr_palette_t *pal);
 void tr_panel_draw_icon_refresh(const tr_gfx_t *g, cairo_t *cr,
                                 double cx, double cy, tr_rgba_t col);
+void tr_panel_draw_icon_trash(const tr_gfx_t *g, cairo_t *cr,
+                              double cx, double cy, tr_rgba_t col);
 void tr_panel_draw_icon_device(const tr_gfx_t *g, cairo_t *cr,
                                double cx, double cy, bool is_desktop, tr_rgba_t col);
 void tr_panel_draw_signal_bars(const tr_gfx_t *g, cairo_t *cr,
@@ -418,6 +433,10 @@ void tr_panel_draw_update_sheet(const tr_gfx_t *g, cairo_t *cr,
                                 const tr_layout_t *l, const tr_palette_t *pal,
                                 const tr_panel_state_t *st,
                                 tr_hit_t hovered, tr_hit_t pressed);
+void tr_panel_draw_public_remove_sheet(const tr_gfx_t *g, cairo_t *cr,
+                                       const tr_layout_t *l, const tr_palette_t *pal,
+                                       const tr_panel_state_t *st,
+                                       tr_hit_t hovered, tr_hit_t pressed);
 
 void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scale_y,
                      tr_layout_t *l, const tr_palette_t *pal,

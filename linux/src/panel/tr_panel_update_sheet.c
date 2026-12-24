@@ -282,3 +282,67 @@ void tr_panel_draw_update_sheet(const tr_gfx_t *g, cairo_t *cr,
                            l->update_sheet_now_btn.w, l->update_sheet_now_btn.h,
                            &f_btn, pal->accent_fg);
 }
+
+void tr_panel_draw_public_remove_sheet(const tr_gfx_t *g, cairo_t *cr,
+                                       const tr_layout_t *l, const tr_palette_t *pal,
+                                       const tr_panel_state_t *st,
+                                       tr_hit_t hovered, tr_hit_t pressed) {
+    if (!st || !st->public_remove_open) return;
+
+    g->set_source_rgba(cr, 0.0, 0.0, 0.0, pal->is_light ? 0.28 : 0.56);
+    g->rectangle(cr, 0.0, 0.0, (double)l->width, (double)l->height);
+    g->fill(cr);
+
+    tr_rect_t card = l->public_remove_card;
+    for (int i = 5; i >= 1; --i) {
+        double sp = (double)i * 2.2;
+        double dy = 2.0 + (double)i * 1.4;
+        double a = (pal->is_light ? 0.05 : 0.11) / (double)i;
+        tr_panel_path_rounded_rect(g, cr, card.x - sp * 0.5, card.y + dy,
+                                   card.w + sp, card.h + sp * 0.5, (double)TR_CARD_RADIUS + sp * 0.3);
+        g->set_source_rgba(cr, 0.0, 0.0, 0.0, a);
+        g->fill(cr);
+    }
+
+    tr_rgba_t white = tr_panel_rgba_make(1.0, 1.0, 1.0, 1.0);
+    tr_rgba_t top_c = pal->is_light ? white : craft_mix(pal->surface, white, 0.04);
+    tr_rgba_t bot_c = pal->is_light ? craft_mix(pal->surface, pal->bg, 0.14) : pal->surface;
+    tr_panel_fill_vgrad_rounded_rect(g, cr, card.x, card.y, card.w, card.h,
+                                     (double)TR_CARD_RADIUS, top_c, bot_c,
+                                     pal->border_strong, 1.0);
+    tr_panel_draw_top_specular(g, cr, card.x, card.y, card.w, card.h, (double)TR_CARD_RADIUS,
+                               tr_panel_rgba_make(1.0, 1.0, 1.0, pal->is_light ? 0.90 : 0.12));
+
+    const tr_text_style_t f_title = { "Inter, Sans", 15.0, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_END };
+    const tr_text_style_t f_notes = { "Inter, Sans", 12.5, TR_PANGO_WEIGHT_NORMAL, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_NONE };
+    const tr_text_style_t f_btn   = { "Inter, Sans", 12.5, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_CENTER, TR_PANGO_ELLIPSIZE_END };
+
+    double pad = 18.0;
+    char title[112];
+    snprintf(title, sizeof(title), "Remove %s?",
+             st->public_remove_name[0] ? st->public_remove_name : st->public_remove_id);
+    tr_panel_draw_text_box(g, cr, title, card.x + pad, card.y + pad, card.w - 2.0 * pad, 22.0, &f_title, pal->fg);
+
+    double notes_y = card.y + pad + 30.0;
+    double notes_h = l->public_remove_confirm_btn.y - notes_y - 12.0;
+    draw_wrapped_text(g, cr,
+                      "This removes the saved password and hides the device until you connect to it by ID again.",
+                      card.x + pad, notes_y, card.w - 2.0 * pad, notes_h,
+                      &f_notes, pal->fg_secondary);
+
+    bool can_hot = (hovered.kind == TR_HIT_PUBLIC_REMOVE_CANCEL);
+    bool can_prs = (pressed.kind == TR_HIT_PUBLIC_REMOVE_CANCEL);
+    tr_panel_draw_secondary_btn(g, cr, l->public_remove_cancel_btn, "Cancel",
+                                false, can_hot, can_prs, &f_btn, pal);
+
+    bool rem_hot = (hovered.kind == TR_HIT_PUBLIC_REMOVE_CONFIRM);
+    bool rem_prs = (pressed.kind == TR_HIT_PUBLIC_REMOVE_CONFIRM);
+    tr_rgba_t rem_bg = rem_prs ? craft_mix(pal->destructive, tr_panel_rgba_make(0, 0, 0, 1), 0.14)
+                     : rem_hot ? craft_mix(pal->destructive, white, 0.10)
+                               : pal->destructive;
+    tr_panel_draw_primary_btn_chrome(g, cr, l->public_remove_confirm_btn, 8.0, rem_bg, pal);
+    tr_panel_draw_text_box(g, cr, "Remove",
+                           l->public_remove_confirm_btn.x, l->public_remove_confirm_btn.y,
+                           l->public_remove_confirm_btn.w, l->public_remove_confirm_btn.h,
+                           &f_btn, tr_panel_pick_wcag_button_fg(rem_bg));
+}

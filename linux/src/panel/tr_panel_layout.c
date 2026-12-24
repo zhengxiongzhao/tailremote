@@ -211,8 +211,15 @@ void tr_panel_preferred_size(const tr_panel_state_t *st, int *out_w, int *out_h)
     int w = TR_PANEL_DEFAULT_W;
     if (st && st->share_tab == TR_TAB_PUBLIC) {
         bool has_id = (st->public_device_id[0] != '\0' || st->public_device_pw[0] != '\0');
-        int share_h = has_id ? 283 : 259;
-        int h = 186 + 146 + share_h + 14 + TR_FOOTER_H;
+        int connect_h = (has_id ? 108 : 62) + (st->public_viewer_error[0] ? 20 : 0);
+        int peers_h = 72;
+        if (st->public_peer_count > 0) {
+            int rows = st->public_peer_count;
+            if (rows > 16) rows = 16;
+            peers_h = rows * TR_PEER_ROW_H + 2 * TR_PEERS_PAD_Y;
+        }
+        int share_h = 259;
+        int h = 80 + connect_h + 16 + 26 + peers_h + 18 + 24 + share_h + 14 + TR_FOOTER_H;
         if (h < TR_PANEL_MIN_H) h = TR_PANEL_MIN_H;
         if (h > TR_PANEL_MAX_H) h = TR_PANEL_MAX_H;
         if (out_w) *out_w = w;
@@ -278,30 +285,46 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     double pad = (double)TR_CARD_PAD;
     double qr_sz = (double)TR_QR_SIZE;
     if (st && st->share_tab == TR_TAB_PUBLIC) {
-        l->public_connect_card = (tr_rect_t){ ox + m, share_y, cw, 210.0 };
-        double cbtn_w = 96.0;
-        l->public_connect_btn = (tr_rect_t){
-            l->public_connect_card.x + l->public_connect_card.w - pad - cbtn_w,
-            l->public_connect_card.y + pad,
-            cbtn_w, 32.0
-        };
-        l->public_remote_id_box = (tr_rect_t){
-            l->public_connect_card.x + pad,
-            l->public_connect_card.y + pad,
-            l->public_connect_btn.x - (l->public_connect_card.x + pad) - 10.0,
-            32.0
-        };
-        l->public_access_box = l->public_remote_id_box;
-        l->public_access_box.y += 38;
-        l->public_remote_id_box.w = cw - 2 * pad;
-        l->public_connect_btn.y += 38;
-        l->public_next = (tr_rect_t){ l->public_connect_btn.x, share_y + 91, cbtn_w, 22 };
-        for (int i = 0; i < TR_PUBLIC_PAGE; i++)
-            l->public_rows[i] = (tr_rect_t){ ox + m + pad, share_y + 114 + 27*i, cw - 2*pad, 26 };
-        l->public_server_title_y = l->public_connect_card.y + l->public_connect_card.h + 18.0;
-        double pcard_y = l->public_server_title_y + 24.0;
+        double cpad_x = 14.0;
+        double cy_card = share_y;
         bool has_id = (st->public_device_id[0] != '\0' || st->public_device_pw[0] != '\0');
-        double pcard_h = has_id ? 283.0 : 259.0;
+        bool has_verr = (st->public_viewer_error[0] != '\0');
+        double connect_h = (has_id ? 108.0 : 62.0) + (has_verr ? 20.0 : 0.0);
+        l->public_connect_card = (tr_rect_t){ ox + m, cy_card, cw, connect_h };
+        if (has_id) {
+            l->public_identity_y = cy_card + 14.0;
+            l->public_copy_btn = (tr_rect_t){
+                l->public_connect_card.x + l->public_connect_card.w - cpad_x - 92.0,
+                cy_card + 10.0, 92.0, 28.0
+            };
+        } else {
+            l->public_identity_y = 0.0;
+            l->public_copy_btn = (tr_rect_t){ 0.0, 0.0, 0.0, 0.0 };
+        }
+        double cbtn_w = 88.0;
+        double gap = 8.0;
+        double row_y = cy_card + (has_id ? 60.0 : 14.0);
+        double field_w = (cw - 2.0 * cpad_x - cbtn_w - 2.0 * gap) * 0.5;
+        if (field_w < 60.0) field_w = 60.0;
+        l->public_remote_id_box = (tr_rect_t){ ox + m + cpad_x, row_y, field_w, 34.0 };
+        l->public_access_box = (tr_rect_t){ ox + m + cpad_x + field_w + gap, row_y, field_w, 34.0 };
+        l->public_connect_btn = (tr_rect_t){
+            l->public_connect_card.x + l->public_connect_card.w - cpad_x - cbtn_w,
+            row_y, cbtn_w, 34.0
+        };
+        l->public_viewer_error_y = row_y + 40.0;
+
+        l->peers_title_y = l->public_connect_card.y + l->public_connect_card.h + 16.0;
+        l->public_refresh_btn = (tr_rect_t){ ox + m + cw - 68.0, l->peers_title_y - 1.0, 68.0, 22.0 };
+        double peers_y = l->peers_title_y + 26.0;
+        double peers_h = (st->public_peer_count > 0)
+                             ? ((double)st->public_peer_count * (double)TR_PEER_ROW_H + 2.0 * (double)TR_PEERS_PAD_Y)
+                             : 72.0;
+        l->peers_card = (tr_rect_t){ ox + m, peers_y, cw, peers_h };
+
+        l->public_server_title_y = l->peers_card.y + l->peers_card.h + 18.0;
+        double pcard_y = l->public_server_title_y + 24.0;
+        double pcard_h = 259.0;
         l->share_card = (tr_rect_t){ ox + m, pcard_y, cw, pcard_h };
         l->public_toggle = (tr_rect_t){
             l->share_card.x + l->share_card.w - pad - 38.0,
@@ -318,10 +341,8 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
         double cy = fy + 104.0;
         l->public_insecure_hit = (tr_rect_t){ l->share_card.x + pad, cy, 210.0, 22.0 };
         l->public_insecure_box = (tr_rect_t){ l->share_card.x + pad, cy + 3.5, 15.0, 15.0 };
-        l->public_identity_y = cy + 26.0;
-        double by = has_id ? (l->public_identity_y + 26.0) : (cy + 28.0);
+        double by = cy + 28.0;
         l->public_save_btn = (tr_rect_t){ l->share_card.x + pad, by, 136.0, 32.0 };
-        l->public_copy_btn = (tr_rect_t){ l->public_save_btn.x + l->public_save_btn.w + 8.0, by, 110.0, 32.0 };
         l->footer = (tr_rect_t){ ox, oy + content_h - (double)TR_FOOTER_H, content_w, (double)TR_FOOTER_H };
         goto layout_footer_controls;
     }
@@ -430,6 +451,24 @@ layout_footer_controls: ;
         l->update_sheet_now_btn = (tr_rect_t){ sx + sw - pad_s - now_w, btn_y, now_w, btn_h };
         l->update_sheet_later_btn = (tr_rect_t){ l->update_sheet_now_btn.x - 10.0 - later_w, btn_y, later_w, btn_h };
     }
+    if (st && st->public_remove_open) {
+        double sw = content_w - 48.0;
+        if (sw > 344.0) sw = 344.0;
+        if (sw < 280.0) sw = 280.0;
+        double sh = 168.0;
+        if (sh > content_h - 64.0) sh = content_h - 64.0;
+        double sx = floor(ox + (content_w - sw) * 0.5);
+        double sy = floor(oy + (content_h - sh) * 0.5);
+        l->public_remove_card = (tr_rect_t){ sx, sy, sw, sh };
+
+        double pad_s = 18.0;
+        double btn_h = 32.0;
+        double rem_w = 96.0;
+        double can_w = 84.0;
+        double btn_y = sy + sh - pad_s - btn_h;
+        l->public_remove_confirm_btn = (tr_rect_t){ sx + sw - pad_s - rem_w, btn_y, rem_w, btn_h };
+        l->public_remove_cancel_btn = (tr_rect_t){ l->public_remove_confirm_btn.x - 10.0 - can_w, btn_y, can_w, btn_h };
+    }
 }
 
 tr_rect_t tr_panel_peer_row_rect(const tr_layout_t *l, size_t idx, double scroll_y) {
@@ -459,6 +498,28 @@ tr_rect_t tr_panel_peer_name_hit_rect(const tr_rect_t *row, const tr_rect_t *btn
     double w = btn->x - x - 12.0;
     if (w < 40.0) w = 40.0;
     tr_rect_t r = { x, row->y + 8.0, w, 22.0 };
+    return r;
+}
+
+tr_rect_t tr_panel_public_peer_remove_btn_rect(const tr_rect_t *row) {
+    double sz = (double)TR_PEER_ACTION_H;
+    tr_rect_t r = {
+        row->x + row->w - ((double)TR_CARD_PAD - 1.0) - sz,
+        row->y + (row->h - sz) * 0.5,
+        sz, sz
+    };
+    return r;
+}
+
+tr_rect_t tr_panel_public_peer_connect_btn_rect(const tr_rect_t *row) {
+    tr_rect_t rem = tr_panel_public_peer_remove_btn_rect(row);
+    double bw = 74.0;
+    double bh = (double)TR_PEER_ACTION_H;
+    tr_rect_t r = {
+        rem.x - 8.0 - bw,
+        row->y + (row->h - bh) * 0.5,
+        bw, bh
+    };
     return r;
 }
 
@@ -494,6 +555,22 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
             return h;
         }
         h.kind = TR_HIT_UPDATE_SHEET_BACKDROP;
+        return h;
+    }
+    if (st->public_remove_open) {
+        if (rect_contains(l->public_remove_confirm_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_REMOVE_CONFIRM;
+            return h;
+        }
+        if (rect_contains(l->public_remove_cancel_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_REMOVE_CANCEL;
+            return h;
+        }
+        if (rect_contains(l->public_remove_card, x, y)) {
+            h.kind = TR_HIT_PUBLIC_REMOVE_CARD;
+            return h;
+        }
+        h.kind = TR_HIT_PUBLIC_REMOVE_BACKDROP;
         return h;
     }
 
@@ -558,17 +635,47 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         }
     } else if (y >= l->header.y + l->header.h && y < l->footer.y) {
         y += scroll_y;
-        if (rect_contains(l->public_access_box, x, y)) return (tr_hit_t){TR_HIT_PUBLIC_ACCESS, -1};
-        if (rect_contains(l->public_next, x, y)) return (tr_hit_t){TR_HIT_PUBLIC_NEXT, -1};
-        for (int i = 0; i < TR_PUBLIC_PAGE && i + st->public_offset < st->public_peer_count; i++)
-            if (rect_contains(l->public_rows[i], x, y)) return (tr_hit_t){TR_HIT_PUBLIC_PEER, i + st->public_offset};
         if (rect_contains(l->public_remote_id_box, x, y)) {
             h.kind = TR_HIT_PUBLIC_REMOTE_ID;
+            return h;
+        }
+        if (rect_contains(l->public_access_box, x, y)) {
+            h.kind = TR_HIT_PUBLIC_ACCESS;
             return h;
         }
         if (rect_contains(l->public_connect_btn, x, y)) {
             h.kind = TR_HIT_PUBLIC_CONNECT;
             return h;
+        }
+        if (rect_contains(l->public_refresh_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_REFRESH;
+            return h;
+        }
+        if (rect_contains(l->peers_card, x, y) &&
+            y >= l->peers_card.y + (double)TR_PEERS_PAD_Y &&
+            y <= l->peers_card.y + l->peers_card.h - (double)TR_PEERS_PAD_Y) {
+            for (int i = 0; i < st->public_peer_count; ++i) {
+                tr_rect_t row = tr_panel_peer_row_rect(l, (size_t)i, 0.0);
+                if (rect_contains(row, x, y)) {
+                    tr_rect_t rem = tr_panel_public_peer_remove_btn_rect(&row);
+                    if (rect_contains(rem, x, y)) {
+                        h.kind = TR_HIT_PUBLIC_PEER_REMOVE;
+                        h.peer_index = i;
+                        return h;
+                    }
+                    if (st->public_peers[i].online) {
+                        tr_rect_t cbtn = tr_panel_public_peer_connect_btn_rect(&row);
+                        if (rect_contains(cbtn, x, y)) {
+                            h.kind = TR_HIT_PUBLIC_PEER_CONNECT;
+                            h.peer_index = i;
+                            return h;
+                        }
+                    }
+                    h.kind = TR_HIT_PUBLIC_PEER;
+                    h.peer_index = i;
+                    return h;
+                }
+            }
         }
         if (rect_contains(l->public_toggle, x, y)) {
             h.kind = TR_HIT_PUBLIC_TOGGLE;

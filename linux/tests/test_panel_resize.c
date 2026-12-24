@@ -4,9 +4,40 @@
 #include <assert.h>
 
 int main(void) {
-    tr_panel_state_t st = { .share_tab = TR_TAB_PUBLIC, .public_device_id = "123456789" };
+    tr_panel_state_t st = {
+        .share_tab = TR_TAB_PUBLIC,
+        .public_device_id = "123456789",
+        .public_peer_count = 2,
+        .public_peers = {
+            { "222333444", "Studio", true, true },
+            { "555666777", "Laptop", false, false },
+        },
+    };
     tr_layout_t l;
     tr_panel_compute_layout(TR_PANEL_MIN_W, TR_PANEL_MIN_H, &st, &l);
+    assert(l.public_connect_card.y + l.public_connect_card.h < l.peers_card.y);
+    assert(l.peers_card.y + l.peers_card.h < l.share_card.y);
+    assert(l.public_remote_id_box.y == l.public_access_box.y);
+    assert(l.public_remote_id_box.w == l.public_access_box.w);
+    assert(l.public_remote_id_box.h == l.public_connect_btn.h);
+    assert(l.public_access_box.h == l.public_connect_btn.h);
+    assert(l.public_copy_btn.y >= l.public_connect_card.y &&
+           l.public_copy_btn.y + l.public_copy_btn.h < l.public_remote_id_box.y);
+    assert(tr_panel_hit_test(&l, &st, 0, l.public_copy_btn.x + 8,
+                             l.public_copy_btn.y + 8).kind == TR_HIT_PUBLIC_COPY);
+    assert(l.public_access_box.x + l.public_access_box.w < l.public_connect_btn.x);
+    assert(tr_panel_hit_test(&l, &st, 0, l.public_refresh_btn.x + 8,
+                             l.public_refresh_btn.y + 8).kind == TR_HIT_PUBLIC_REFRESH);
+    tr_rect_t row0 = tr_panel_peer_row_rect(&l, 0, 0);
+    tr_rect_t con0 = tr_panel_public_peer_connect_btn_rect(&row0);
+    tr_rect_t rem0 = tr_panel_public_peer_remove_btn_rect(&row0);
+    tr_hit_t h_con = tr_panel_hit_test(&l, &st, 0, con0.x + 8, con0.y + 8);
+    assert(h_con.kind == TR_HIT_PUBLIC_PEER_CONNECT && h_con.peer_index == 0);
+    tr_hit_t h_rem = tr_panel_hit_test(&l, &st, 0, rem0.x + 8, rem0.y + 8);
+    assert(h_rem.kind == TR_HIT_PUBLIC_PEER_REMOVE && h_rem.peer_index == 0);
+    tr_hit_t h_row = tr_panel_hit_test(&l, &st, 0, row0.x + 70, row0.y + 12);
+    assert(h_row.kind == TR_HIT_PUBLIC_PEER && h_row.peer_index == 0);
+
     double scroll = tr_panel_max_scroll(&l, 0);
     assert(scroll > 0);
     double x = l.public_save_btn.x + 10;
@@ -18,7 +49,15 @@ int main(void) {
     double narrow = l.public_remote_id_box.w;
     tr_panel_compute_layout(820, 900, &st, &l);
     assert(tr_panel_max_scroll(&l, 0) == 0);
-    assert(l.public_remote_id_box.w == narrow + 820 - TR_PANEL_MIN_W);
+    assert(l.public_remote_id_box.w == narrow + (820 - TR_PANEL_MIN_W) / 2.0);
+    assert(l.public_access_box.w == l.public_remote_id_box.w);
     assert(l.footer.y + l.footer.h == 900);
+
+    st.public_remove_open = true;
+    tr_panel_compute_layout(TR_PANEL_DEFAULT_W, TR_PANEL_DEFAULT_H, &st, &l);
+    assert(tr_panel_hit_test(&l, &st, 0, l.public_remove_confirm_btn.x + 8,
+                             l.public_remove_confirm_btn.y + 8).kind == TR_HIT_PUBLIC_REMOVE_CONFIRM);
+    assert(tr_panel_hit_test(&l, &st, 0, l.public_remove_cancel_btn.x + 8,
+                             l.public_remove_cancel_btn.y + 8).kind == TR_HIT_PUBLIC_REMOVE_CANCEL);
     return 0;
 }
