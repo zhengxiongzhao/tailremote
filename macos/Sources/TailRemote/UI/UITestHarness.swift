@@ -155,6 +155,16 @@ enum UITestHarness {
         win.layoutIfNeeded()
         check(model.shareTab == .publicServer && !vc.shareCard.isHidden && !vc.publicCard.view.isHidden, "smoke-public-visible-without-perms")
         check(vc.remoteID.window === win && vc.remoteID.frame.width > 100, "smoke-viewer-visible")
+        check(vc.accessPassword.window === win && vc.accessPassword.frame.width > 100, "smoke-access-visible")
+        for field in [vc.remoteID, vc.accessPassword, vc.publicCard.serverURLField] {
+            check(win.makeFirstResponder(field), "smoke-editable")
+            if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+                                            timestamp: 0, windowNumber: win.windowNumber, context: nil,
+                                            characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0) {
+                check(win.performKeyEquivalent(with: event), "smoke-field-shortcuts")
+            }
+        }
+        win.makeFirstResponder(nil)
         var opened: URL?
         vc.openLogin = { opened = $0; return true }
         vc.publicCard.serverURLField.stringValue = "https://example.org:8443/"

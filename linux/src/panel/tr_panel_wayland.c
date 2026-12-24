@@ -172,6 +172,7 @@ static void draw_and_commit(tr_wl_panel_t *p) {
 
 typedef struct {
     tr_wl_panel_t *panel;
+    tr_share_tab_t tab;
     uint16_t host_port;
     bool fuzz_mode;
 } tr_refresh_job_t;
@@ -182,6 +183,7 @@ static void *refresh_worker_main(void *arg) {
 
     tr_panel_state_t *snap = (tr_panel_state_t *)calloc(1, sizeof(*snap));
     if (snap) {
+        snap->share_tab = job->tab;
         tr_panel_refresh_live_state(snap, job->host_port, job->fuzz_mode);
     }
 
@@ -222,6 +224,7 @@ void tr_panel_start_refresh_async(tr_wl_panel_t *p) {
     tr_refresh_job_t *job = (tr_refresh_job_t *)calloc(1, sizeof(*job));
     if (!job) return;
     job->panel = p;
+    job->tab = p->state.share_tab;
     job->host_port = p->cfg.host_port;
     job->fuzz_mode = (p->cfg.fuzz_steps > 0);
     p->refresh_start_gen = p->refresh_gen;

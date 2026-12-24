@@ -240,6 +240,9 @@ typedef enum {
     TR_HIT_DIRECT_ROTATE,
     TR_HIT_DIRECT_QR,
     TR_HIT_PUBLIC_REMOTE_ID,
+    TR_HIT_PUBLIC_ACCESS,
+    TR_HIT_PUBLIC_PEER,
+    TR_HIT_PUBLIC_NEXT,
     TR_HIT_PUBLIC_CONNECT,
     TR_HIT_PUBLIC_TOGGLE,
     TR_HIT_PUBLIC_SERVER_URL,
@@ -293,7 +296,7 @@ typedef struct {
     tr_rect_t direct_qr;
     /* Public Server tab controls */
     tr_rect_t public_connect_card;
-    tr_rect_t public_remote_id_box;
+    tr_rect_t public_remote_id_box, public_access_box, public_next, public_rows[TR_PUBLIC_PAGE];
     tr_rect_t public_connect_btn;
     double public_server_title_y;
     tr_rect_t public_toggle;

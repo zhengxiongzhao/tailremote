@@ -431,6 +431,18 @@ static void on_pointer_button(void *data, struct wl_pointer *pointer, uint32_t s
                               uint32_t time, uint32_t button, uint32_t state) {
     (void)pointer; (void)time;
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
+    if (button == 0x111 && state == WL_POINTER_BUTTON_STATE_PRESSED && p->state.share_tab == TR_TAB_PUBLIC) {
+        tr_hit_t h = tr_panel_hit_test(&p->layout, &p->state, p->scroll_y, p->ptr_x, p->ptr_y);
+        if (h.kind == TR_HIT_PUBLIC_REMOTE_ID || h.kind == TR_HIT_PUBLIC_ACCESS ||
+            h.kind == TR_HIT_PUBLIC_SERVER_URL || h.kind == TR_HIT_PUBLIC_SERVER_KEY || h.kind == TR_HIT_PUBLIC_PASSWORD) {
+            tr_panel_handle_click(p, h);
+            uint32_t mods = p->kbd_mods;
+            p->kbd_mods |= 0x04U;
+            tr_panel_inject_keyboard_key(p, TR_KEY_V);
+            p->kbd_mods = mods;
+        }
+        return;
+    }
     if (button != BTN_LEFT) return;
 
     if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
@@ -540,7 +552,7 @@ static void on_keyboard_modifiers(void *data, struct wl_keyboard *kbd, uint32_t 
                                   uint32_t group) {
     (void)kbd; (void)serial;
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
-    p->kbd_mods = depressed;
+    p->kbd_mods = depressed | latched;
     if (p->xkb_state && p->gfx.xkb_state_update_mask) {
         (void)p->gfx.xkb_state_update_mask(p->xkb_state, depressed, latched, locked, 0, 0, group);
     }
@@ -562,6 +574,9 @@ static char *focused_field_buf(tr_panel_state_t *st, size_t *out_cap, bool *digi
         *out_cap = sizeof(st->public_remote_id);
         *digits_only = true;
         return st->public_remote_id;
+    case TR_FOCUS_PUBLIC_ACCESS:
+        *out_cap = sizeof(st->public_access);
+        return st->public_access;
     case TR_FOCUS_PUBLIC_SERVER_URL:
         *out_cap = sizeof(st->public_server_url);
         return st->public_server_url;
@@ -688,7 +703,7 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
         }
         if (key == TR_KEY_ENTER || key == TR_KEY_KPENTER) {
             tr_hit_t submit = {
-                (p->state.focus == TR_FOCUS_PUBLIC_REMOTE_ID) ? TR_HIT_PUBLIC_CONNECT : TR_HIT_PUBLIC_SAVE,
+                (p->state.focus <= TR_FOCUS_PUBLIC_ACCESS) ? TR_HIT_PUBLIC_CONNECT : TR_HIT_PUBLIC_SAVE,
                 -1
             };
             tr_panel_handle_click(p, submit);
@@ -703,17 +718,17 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
             if (ctrl_or_super && key == TR_KEY_U) {
                 fbuf[0] = '\0';
                 p->state.focus_select_all = false;
-                if (p->state.focus != TR_FOCUS_PUBLIC_REMOTE_ID) p->state.public_dirty = true;
+                if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
                 p->dirty = true;
                 return;
             }
-            if (ctrl_or_super && key == TR_KEY_V) {
+            if ((ctrl_or_super && key == TR_KEY_V) || (shift && key == 110)) {
                 char clip[256];
                 if (tr_omarchy_paste_text(clip, sizeof(clip))) {
                     if (p->state.focus_select_all) fbuf[0] = '\0';
                     p->state.focus_select_all = false;
                     append_text_to_field(fbuf, fcap, digits_only, clip);
-                    if (p->state.focus != TR_FOCUS_PUBLIC_REMOTE_ID) p->state.public_dirty = true;
+                    if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
                     p->dirty = true;
                 } else {
                     tr_panel_show_toast(p, "Clipboard empty or wl-paste missing", 1800);
@@ -732,7 +747,7 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                     if (len > 0) len--;
                     fbuf[len] = '\0';
                 }
-                if (p->state.focus != TR_FOCUS_PUBLIC_REMOTE_ID) p->state.public_dirty = true;
+                if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
                 p->dirty = true;
                 return;
             }
@@ -749,7 +764,7 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                     if (p->state.focus_select_all) fbuf[0] = '\0';
                     p->state.focus_select_all = false;
                     append_text_to_field(fbuf, fcap, digits_only, utf8);
-                    if (p->state.focus != TR_FOCUS_PUBLIC_REMOTE_ID) p->state.public_dirty = true;
+                    if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
                     p->dirty = true;
                     return;
                 }

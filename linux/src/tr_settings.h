@@ -56,6 +56,9 @@ void tr_settings_load_public(tr_public_settings_t *out);
 bool tr_settings_save_public(const tr_public_settings_t *cfg);
 bool tr_settings_load_public_identity(char *id_out, size_t id_cap, char *pw_out, size_t pw_cap);
 
+/* Server-scoped viewer history contains device IDs only. */
+size_t tr_public_recent(const char *server, const char *add, char ids[50][16]);
+
 #ifdef __cplusplus
 }
 #endif

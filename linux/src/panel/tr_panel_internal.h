@@ -155,6 +155,8 @@ typedef struct {
     bool public_ok;
     bool public_target_enabled;
     char public_toast[96];
+    bool public_viewing;
+    char public_link[320];
 
     /* Non-blocking wl-copy / AI helper child watchers */
     struct {

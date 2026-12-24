@@ -570,6 +570,7 @@ static void action_peer_copy_url(tr_wl_panel_t *p, int idx) {
 typedef struct {
     tr_wl_panel_t *panel;
     bool enable;
+    char remote_id[16], access[128];
     tr_public_settings_t cfg;
 } tr_public_job_t;
 
@@ -599,7 +600,17 @@ static void *public_worker_main(void *arg) {
     bool ok = true;
     char toast[96] = {0};
 
-    if (job->enable) {
+    if (job->remote_id[0]) {
+        long code = tr_panel_public_login(job->cfg.server_url, job->remote_id, job->access,
+                                          p->public_link, sizeof(p->public_link));
+        ok = code == 200;
+        if (ok) {
+            char ids[50][16];
+            (void)tr_public_recent(job->cfg.server_url, job->remote_id, ids);
+        }
+        snprintf(toast, sizeof(toast), "%s", ok ? "Opening remote session..." :
+                 code == 401 ? "Device offline or incorrect password" : "Cannot sign in. Check HTTPS server");
+    } else if (job->enable) {
         if (!tr_settings_save_public(&job->cfg)) {
             ok = false;
             snprintf(toast, sizeof(toast), "Failed to save public.env");
@@ -657,7 +668,14 @@ void tr_panel_poll_public_result(tr_wl_panel_t *p) {
 
     pthread_join(p->public_thread, NULL);
     p->public_thread_active = false;
-    if (ok) {
+    if (p->public_viewing) {
+        p->public_viewing = false;
+        if (ok) {
+            tr_panel_launch_url(p->public_link);
+            memset(p->public_link, 0, sizeof(p->public_link));
+            memset(p->state.public_access, 0, sizeof(p->state.public_access));
+        }
+    } else if (ok) {
         p->state.public_enabled = target;
         p->state.public_status = target ? TR_PUBLIC_ONLINE : TR_PUBLIC_STOPPED;
         p->state.public_error[0] = '\0';
@@ -771,6 +789,28 @@ static void action_public_connect_remote(tr_wl_panel_t *p) {
     snprintf(base, sizeof(base), "%s", p->state.public_server_url);
     size_t blen = strlen(base);
     while (blen > 0 && base[blen - 1] == '/') base[--blen] = '\0';
+    if (p->state.public_access[0]) {
+        if (p->cfg.fuzz_steps || p->public_thread_active || !p->public_mu_init) return;
+        if (strlen(base) + 56 >= 296) {
+            tr_panel_show_toast(p, "Server URL too long", 1800);
+            return;
+        }
+        tr_public_job_t *job = calloc(1, sizeof(*job));
+        if (!job) return;
+        job->panel = p;
+        snprintf(job->cfg.server_url, sizeof(job->cfg.server_url), "%s", base);
+        snprintf(job->remote_id, sizeof(job->remote_id), "%s", id);
+        snprintf(job->access, sizeof(job->access), "%s", p->state.public_access);
+        p->public_done = false;
+        if (pthread_create(&p->public_thread, NULL, public_worker_main, job) == 0) {
+            p->public_thread_active = p->public_viewing = true;
+            tr_panel_show_toast(p, "Signing in...", 1500);
+        } else {
+            free(job);
+            tr_panel_show_toast(p, "Unable to start sign-in", 1800);
+        }
+        return;
+    }
     char url[300];
     snprintf(url, sizeof(url), "%s/_login?id=%s", base, id);
     if (p->cfg.fuzz_steps == 0) {
@@ -806,6 +846,7 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     }
     if (p->state.focus != TR_FOCUS_NONE &&
         hit.kind != TR_HIT_PUBLIC_REMOTE_ID &&
+        hit.kind != TR_HIT_PUBLIC_ACCESS &&
         hit.kind != TR_HIT_PUBLIC_SERVER_URL &&
         hit.kind != TR_HIT_PUBLIC_SERVER_KEY &&
         hit.kind != TR_HIT_PUBLIC_PASSWORD) {
@@ -837,6 +878,23 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
             if (p->cfg.fuzz_steps == 0) (void)tr_settings_save_share_tab(TR_TAB_PUBLIC);
             tr_panel_relayout(p);
         }
+        break;
+    case TR_HIT_PUBLIC_NEXT:
+        p->state.public_offset += TR_PUBLIC_PAGE;
+        if (p->state.public_offset >= p->state.public_peer_count) p->state.public_offset = 0;
+        if (!p->cfg.fuzz_steps) tr_panel_start_refresh_async(p);
+        p->dirty = true;
+        break;
+    case TR_HIT_PUBLIC_PEER:
+        if (hit.peer_index < 0 || hit.peer_index >= p->state.public_peer_count) break;
+        snprintf(p->state.public_remote_id, sizeof(p->state.public_remote_id), "%s",
+                 p->state.public_peers[hit.peer_index].id);
+        memset(p->state.public_access, 0, sizeof(p->state.public_access));
+        /* fall through */
+    case TR_HIT_PUBLIC_ACCESS:
+        p->state.focus = TR_FOCUS_PUBLIC_ACCESS;
+        p->state.focus_select_all = false;
+        p->dirty = true;
         break;
     case TR_HIT_PUBLIC_REMOTE_ID:
         p->state.focus = TR_FOCUS_PUBLIC_REMOTE_ID;

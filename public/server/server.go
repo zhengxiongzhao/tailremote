@@ -58,6 +58,7 @@ type Server struct {
 	mu       sync.Mutex
 	known    map[string]knownRecord
 	online   map[string]*device
+	tickets  map[string]loginTicket
 	sessions map[string]viewerSession
 	fails    map[string]*failCount
 }
@@ -87,6 +88,7 @@ func New(cfg Config) (*Server, error) {
 		started:  time.Now().UTC(),
 		known:    map[string]knownRecord{},
 		online:   map[string]*device{},
+		tickets:  map[string]loginTicket{},
 		sessions: map[string]viewerSession{},
 		fails:    map[string]*failCount{},
 	}
@@ -167,6 +169,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_agent/connect", s.handleAgentConnect)
 	mux.HandleFunc("/_login", s.handleLogin)
+	mux.HandleFunc("/_open", s.handleOpen)
+	mux.HandleFunc("/_api/peers", s.handleAPIDevices)
 	mux.HandleFunc("/_logout", s.handleLogout)
 	mux.HandleFunc("/_api/status", s.handleAPIStatus)
 	mux.HandleFunc("/_api/devices", s.handleAPIDevices)
@@ -381,6 +385,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		deny(http.StatusUnauthorized, "Device offline or wrong credentials.")
 		return
 	}
+	if r.PostFormValue("handoff") == "1" {
+		s.issueTicket(w, dev)
+		return
+	}
+	s.startViewer(w, r, id)
+}
+
+func (s *Server) startViewer(w http.ResponseWriter, r *http.Request, id string) {
 	token := randomHex(24)
 	now := time.Now()
 	s.mu.Lock()
@@ -465,7 +477,9 @@ func (s *Server) handleAPIDevices(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !s.isAdmin(r) {
+	peers := r.URL.Path == "/_api/peers"
+	w.Header().Set("Cache-Control", "no-store")
+	if peers && (s.cfg.Key == "" || !equal(r.Header.Get("X-TR-Key"), s.cfg.Key)) || !peers && !s.isAdmin(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -483,10 +497,20 @@ func (s *Server) handleAPIDevices(w http.ResponseWriter, r *http.Request) {
 			info.OnlineSince = &t
 			info.ActiveRelays = dev.relayCount()
 		}
+		if peers {
+			info.LastSeen = nil
+			info.OnlineSince = nil
+			info.ActiveRelays = 0
+		}
 		list = append(list, info)
 	}
 	s.mu.Unlock()
-	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
+	sort.Slice(list, func(i, j int) bool {
+		if peers && list[i].Online != list[j].Online {
+			return list[i].Online
+		}
+		return list[i].ID < list[j].ID
+	})
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"devices": list})
 }

@@ -212,7 +212,7 @@ void tr_panel_preferred_size(const tr_panel_state_t *st, int *out_w, int *out_h)
     if (st && st->share_tab == TR_TAB_PUBLIC) {
         bool has_id = (st->public_device_id[0] != '\0' || st->public_device_pw[0] != '\0');
         int share_h = has_id ? 283 : 259;
-        int h = 186 + share_h + 14 + TR_FOOTER_H;
+        int h = 186 + 146 + share_h + 14 + TR_FOOTER_H;
         if (h < TR_PANEL_MIN_H) h = TR_PANEL_MIN_H;
         if (h > TR_PANEL_MAX_H) h = TR_PANEL_MAX_H;
         if (out_w) *out_w = w;
@@ -281,7 +281,7 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     double pad = (double)TR_CARD_PAD;
     double qr_sz = (double)TR_QR_SIZE;
     if (st && st->share_tab == TR_TAB_PUBLIC) {
-        l->public_connect_card = (tr_rect_t){ ox + m, share_y, cw, 64.0 };
+        l->public_connect_card = (tr_rect_t){ ox + m, share_y, cw, 210.0 };
         double cbtn_w = 96.0;
         l->public_connect_btn = (tr_rect_t){
             l->public_connect_card.x + l->public_connect_card.w - pad - cbtn_w,
@@ -294,6 +294,13 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
             l->public_connect_btn.x - (l->public_connect_card.x + pad) - 10.0,
             32.0
         };
+        l->public_access_box = l->public_remote_id_box;
+        l->public_access_box.y += 38;
+        l->public_remote_id_box.w = cw - 2 * pad;
+        l->public_connect_btn.y += 38;
+        l->public_next = (tr_rect_t){ l->public_connect_btn.x, share_y + 91, cbtn_w, 22 };
+        for (int i = 0; i < TR_PUBLIC_PAGE; i++)
+            l->public_rows[i] = (tr_rect_t){ ox + m + pad, share_y + 114 + 27*i, cw - 2*pad, 26 };
         l->public_server_title_y = l->public_connect_card.y + l->public_connect_card.h + 18.0;
         double pcard_y = l->public_server_title_y + 24.0;
         bool has_id = (st->public_device_id[0] != '\0' || st->public_device_pw[0] != '\0');
@@ -549,6 +556,10 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
             }
         }
     } else {
+        if (rect_contains(l->public_access_box, x, y)) return (tr_hit_t){TR_HIT_PUBLIC_ACCESS, -1};
+        if (rect_contains(l->public_next, x, y)) return (tr_hit_t){TR_HIT_PUBLIC_NEXT, -1};
+        for (int i = 0; i < TR_PUBLIC_PAGE && i + st->public_offset < st->public_peer_count; i++)
+            if (rect_contains(l->public_rows[i], x, y)) return (tr_hit_t){TR_HIT_PUBLIC_PEER, i + st->public_offset};
         if (rect_contains(l->public_remote_id_box, x, y)) {
             h.kind = TR_HIT_PUBLIC_REMOTE_ID;
             return h;

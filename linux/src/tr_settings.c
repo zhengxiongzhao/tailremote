@@ -587,3 +587,41 @@ bool tr_settings_load_public_identity(char *id_out, size_t id_cap, char *pw_out,
     tr_json_free(doc);
     return ok;
 }
+
+size_t tr_public_recent(const char *server, const char *add, char ids[50][16]) {
+    char path[PATH_MAX], line[320];
+    if (!server || !*server || strlen(server) > 255 || strpbrk(server, "\r\n\t") ||
+        !settings_sibling_path("public.recent", path, sizeof(path))) return 0;
+    if (add && (strlen(add) < 6 || strlen(add) > 12 || strspn(add, "0123456789") != strlen(add))) return 0;
+    int lock = add ? tr_settings_lock_acquire(path) : -1;
+    if (add && lock < 0) return 0;
+    size_t count = 0, used = 0;
+    char saved[16384];
+    if (add) {
+        snprintf(ids[count++], 16, "%s", add);
+        used = (size_t)snprintf(saved, sizeof(saved), "%s\t%s\n", server, add);
+    }
+    FILE *file = fopen(path, "r");
+    if (file) {
+        while (fgets(line, sizeof(line), file)) {
+            char *id = strchr(line, '\t');
+            if (!id) continue;
+            *id++ = '\0';
+            id[strcspn(id, "\r\n")] = '\0';
+            size_t n = strlen(id);
+            if (n < 6 || n > 12 || strspn(id, "0123456789") != n) continue;
+            if (strcmp(line, server) == 0) {
+                if (count == 50 || (add && !strcmp(add, id))) continue;
+                memcpy(ids[count++], id, n + 1);
+            }
+            if (add && used + strlen(line) + n + 3 <= sizeof(saved))
+                used += (size_t)snprintf(saved + used, sizeof(saved) - used, "%s\t%s\n", line, id);
+        }
+        fclose(file);
+    }
+    if (add) {
+        (void)tr_settings_write_atomic_0600(path, saved, used);
+        tr_settings_lock_release(lock);
+    }
+    return count;
+}

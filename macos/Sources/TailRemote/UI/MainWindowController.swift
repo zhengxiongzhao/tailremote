@@ -3,6 +3,21 @@ import QuartzCore
 
 @MainActor
 final class HubWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+           let editor = firstResponder as? NSTextView, editor.isFieldEditor, editor.isEditable {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "v": editor.paste(nil)
+            case "a": editor.selectAll(nil)
+            case "c" where !(editor.delegate is NSSecureTextField): editor.copy(nil)
+            case "x" where !(editor.delegate is NSSecureTextField): editor.cut(nil)
+            default: return super.performKeyEquivalent(with: event)
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
     func repositionTrafficLights() {
         let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
         let xOffsets: [CGFloat] = [18, 38, 58]

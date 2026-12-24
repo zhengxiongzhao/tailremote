@@ -184,9 +184,32 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                                240.0, 20.0, &f_section, pal->fg_secondary);
         tr_panel_draw_card(g, cr, l->public_connect_card, pal);
         draw_text_field(g, cr, l->public_remote_id_box, st->public_remote_id,
-                        "Device ID (e.g. 243946955)", false,
+                        "Remote device ID", false,
                         st->focus == TR_FOCUS_PUBLIC_REMOTE_ID, st->focus_select_all,
                         hovered.kind == TR_HIT_PUBLIC_REMOTE_ID, &f_mono, pal);
+        draw_text_field(g, cr, l->public_access_box, st->public_access,
+                        "Access password (optional)", true,
+                        st->focus == TR_FOCUS_PUBLIC_ACCESS, st->focus_select_all,
+                        hovered.kind == TR_HIT_PUBLIC_ACCESS, &f_mono, pal);
+        tr_panel_draw_text_box(g, cr, "My devices", l->public_rows[0].x, l->public_next.y,
+                               170, 22, &f_section, pal->fg_secondary);
+        tr_text_style_t centered = f_btn;
+        centered.align = TR_PANGO_ALIGN_CENTER;
+        tr_panel_draw_text_box(g, cr, st->public_peer_count > TR_PUBLIC_PAGE ? "Next page" : "Refresh",
+                               l->public_next.x, l->public_next.y, l->public_next.w, 22, &centered, pal->accent);
+        if (!st->public_peer_count)
+            tr_panel_draw_text_box(g, cr, st->public_list_error ? "Check saved server and key" : "No devices found",
+                                   l->public_rows[0].x, l->public_rows[0].y, l->public_rows[0].w, 26, &f_btn, pal->fg_muted);
+        for (int i = 0; i < TR_PUBLIC_PAGE && i + st->public_offset < st->public_peer_count; ++i) {
+            const tr_public_peer_t *peer = &st->public_peers[i + st->public_offset];
+            tr_rect_t row = l->public_rows[i];
+            char label[128];
+            snprintf(label, sizeof(label), "%s   %s", peer->id, peer->name);
+            bool hot = hovered.kind == TR_HIT_PUBLIC_PEER && hovered.peer_index == i + st->public_offset;
+            tr_panel_draw_text_box(g, cr, label, row.x, row.y, row.w - 80, row.h, &f_btn, hot ? pal->accent : pal->fg);
+            tr_panel_draw_text_box(g, cr, peer->online ? "Online" : "Offline", row.x + row.w - 80,
+                                   row.y, 80, row.h, &centered, peer->online ? pal->emerald_fg : pal->fg_muted);
+        }
         bool c_hot = (hovered.kind == TR_HIT_PUBLIC_CONNECT);
         bool c_prs = (pressed.kind == TR_HIT_PUBLIC_CONNECT);
         tr_rgba_t c_bg = c_prs ? pal->accent_press : c_hot ? pal->accent_hover : pal->accent;

@@ -498,7 +498,16 @@ static void test_settings_persistence(void) {
     CHECK(strcmp(pub_out.password, "pw456") == 0);
     CHECK(pub_out.insecure_tls == true);
 
+    char recent[50][16];
+    CHECK(tr_public_recent(pub_out.server_url, "00123456", recent) == 1);
+    CHECK(tr_public_recent(pub_out.server_url, "00123456", recent) == 1);
+    CHECK(tr_public_recent("https://other.example", NULL, recent) == 0);
+    CHECK(tr_public_recent(pub_out.server_url, NULL, recent) == 1 && !strcmp(recent[0], "00123456"));
     char pub_env[512], pub_env_lock[512];
+    snprintf(pub_env, sizeof(pub_env), "%s/public.recent", settings_dir);
+    snprintf(pub_env_lock, sizeof(pub_env_lock), "%s/public.recent.lock", settings_dir);
+    unlink(pub_env);
+    unlink(pub_env_lock);
     snprintf(pub_env, sizeof(pub_env), "%s/public.env", settings_dir);
     snprintf(pub_env_lock, sizeof(pub_env_lock), "%s/public.env.lock", settings_dir);
     unlink(pub_env);

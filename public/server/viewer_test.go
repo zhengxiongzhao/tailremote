@@ -1,0 +1,72 @@
+package server
+
+import (
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestViewerHandoff(t *testing.T) {
+	s, err := New(Config{PublicIP: net.IPv4(127, 0, 0, 1), UDPMin: 40000, UDPMax: 40001, Key: "group", AdminKey: "admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "001234567"
+	dev := &device{id: id, pwHash: sha("a+#&% ="), onlineSince: time.Now()}
+	s.online[id] = dev
+	s.known[id] = knownRecord{Name: "office", SecretHash: "never disclose"}
+	s.known["999999999"] = knownRecord{Name: "offline"}
+	h := s.Handler()
+	send := func(path, key string, form url.Values) *httptest.ResponseRecorder {
+		method := "GET"
+		if form != nil {
+			method = "POST"
+		}
+		r := httptest.NewRequest(method, "https://example.org"+path, strings.NewReader(form.Encode()))
+		r.Header.Set("Origin", "https://example.org")
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("X-TR-Key", key)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if send("/_api/peers", "", nil).Code != 403 || send("/_api/devices", "group", nil).Code != 403 {
+		t.Fatal("device list authorization")
+	}
+	peers := send("/_api/peers", "group", nil)
+	if peers.Code != 200 || !strings.Contains(peers.Body.String(), "office") || !strings.Contains(peers.Body.String(), "offline") || strings.Contains(peers.Body.String(), "never disclose") {
+		t.Fatal(peers.Body)
+	}
+	issue := func() string {
+		w := send("/_login", "", url.Values{"id": {id}, "password": {"a+#&% ="}, "handoff": {"1"}})
+		if w.Code != 200 || w.Body.Len() != 48 || w.Header().Get("Set-Cookie") != "" {
+			t.Fatal("issue", w.Code)
+		}
+		return w.Body.String()
+	}
+	use := func(token string) *httptest.ResponseRecorder {
+		return send("/_open", "", url.Values{"ticket": {token}})
+	}
+	token := issue()
+	w := use(token)
+	if w.Code != 303 || w.Header().Get("Location") != "/" || len(w.Result().Cookies()) != 1 || !w.Result().Cookies()[0].HttpOnly || !w.Result().Cookies()[0].Secure {
+		t.Fatal("exchange", w.Code)
+	}
+	if use(token).Code != 401 {
+		t.Fatal("replay")
+	}
+	token = issue()
+	s.tickets[token] = loginTicket{dev, time.Now().Add(-time.Minute)}
+	if use(token).Code != http.StatusUnauthorized {
+		t.Fatal("expiry")
+	}
+	token = issue()
+	delete(s.online, id)
+	if use(token).Code != 401 {
+		t.Fatal("stale device")
+	}
+}

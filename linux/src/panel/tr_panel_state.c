@@ -1,6 +1,7 @@
 #include "tr_panel_state.h"
 #include "tr_capture.h"
 #include "tr_json.h"
+#include "util/tr_curl.h"
 #include "tr_proc.h"
 #include "tr_settings.h"
 
@@ -536,6 +537,81 @@ void tr_panel_init_state_defaults(tr_panel_state_t *st) {
     }
 }
 
+static long viewer_request(const char *base, const char *key, const char *form, char *out, size_t cap) {
+    if (strncmp(base, "https://", 8) || !base[8] || strpbrk(base + 8, "/?#@\\ \r\n\t") ||
+        (!form && (!key || !key[0] || strpbrk(key, "\r\n")))) return 0;
+    const tr_curl_api_t *curl = tr_curl_get();
+    void *easy = curl ? curl->easy_init() : NULL;
+    if (!easy) return 0;
+    char url[300], header[160];
+    snprintf(url, sizeof(url), "%s/%s", base, form ? "_login" : "_api/peers");
+    tr_curl_buf_t buf = { .buf = out, .cap = cap };
+    long code = 0;
+    void *headers = NULL;
+    if (form) {
+        curl->easy_setopt(easy, TR_CURLOPT_POSTFIELDS, form);
+    } else {
+        snprintf(header, sizeof(header), "X-TR-Key: %s", key);
+        headers = curl->slist_append(NULL, header);
+        curl->easy_setopt(easy, TR_CURLOPT_HTTPHEADER, headers);
+    }
+    curl->easy_setopt(easy, TR_CURLOPT_URL, url);
+    curl->easy_setopt(easy, TR_CURLOPT_NOSIGNAL, 1L);
+    curl->easy_setopt(easy, TR_CURLOPT_TIMEOUT_MS, form ? 8000L : 2500L);
+    curl->easy_setopt(easy, TR_CURLOPT_WRITEFUNCTION, tr_curl_write_buf_cb);
+    curl->easy_setopt(easy, TR_CURLOPT_WRITEDATA, &buf);
+    if (!curl->easy_perform(easy)) curl->easy_getinfo(easy, TR_CURLINFO_RESPONSE_CODE, &code);
+    if (headers) curl->slist_free_all(headers);
+    curl->easy_cleanup(easy);
+    return code;
+}
+
+long tr_panel_public_login(const char *base, const char *id, const char *password, char *link, size_t cap) {
+    char form[512], token[4096] = {0};
+    size_t n = (size_t)snprintf(form, sizeof(form), "handoff=1&id=%s&password=", id);
+    for (const unsigned char *c = (const unsigned char *)password; *c; c++) {
+        if (n + 4 > sizeof(form)) return 0;
+        snprintf(form + n, 4, "%%%02X", *c);
+        n += 3;
+    }
+    long code = viewer_request(base, NULL, form, token, sizeof(token));
+    if (code != 200) return code;
+    if (strlen(token) != 48 || strspn(token, "0123456789abcdef") != 48) return 0;
+    int written = snprintf(link, cap, "%s/_open#%s", base, token);
+    return written > 0 && (size_t)written < cap ? 200 : 0;
+}
+
+static void refresh_public_peers(tr_panel_state_t *st, const tr_public_settings_t *cfg) {
+    char data[32768] = {0};
+    st->public_peer_count = 0;
+    st->public_list_error = viewer_request(cfg->server_url, cfg->server_key, NULL, data, sizeof(data)) != 200;
+    char ids[50][16];
+    size_t count = tr_public_recent(cfg->server_url, NULL, ids);
+    for (size_t i = 0; i < count; ++i) {
+        if (!strcmp(ids[i], st->public_device_id)) continue;
+        tr_public_peer_t *row = &st->public_peers[st->public_peer_count++];
+        snprintf(row->id, sizeof(row->id), "%s", ids[i]);
+        snprintf(row->name, sizeof(row->name), "Recent");
+    }
+    if (st->public_list_error) return;
+    tr_jv_t *root = tr_json_parse(data, strlen(data));
+    const tr_jv_t *items = tr_jv_get(root, "devices");
+    for (size_t i = 0; i < tr_jv_len(items) && st->public_peer_count < TR_PUBLIC_MAX; ++i) {
+        const tr_jv_t *item = tr_jv_at(items, i);
+        const char *id = tr_jv_str(tr_jv_get(item, "id"), "");
+        size_t n = strlen(id);
+        if (n < 6 || n > 12 || strspn(id, "0123456789") != n || !strcmp(id, st->public_device_id)) continue;
+        int idx = 0;
+        while (idx < st->public_peer_count && strcmp(st->public_peers[idx].id, id)) ++idx;
+        if (idx == st->public_peer_count) ++st->public_peer_count;
+        tr_public_peer_t *peer = &st->public_peers[idx];
+        memcpy(peer->id, id, n + 1);
+        snprintf(peer->name, sizeof(peer->name), "%s", tr_jv_str(tr_jv_get(item, "name"), ""));
+        peer->online = tr_jv_bool(tr_jv_get(item, "online"), false);
+    }
+    tr_json_free(root);
+}
+
 static void refresh_public_state(tr_panel_state_t *st) {
     tr_public_settings_t pub;
     tr_settings_load_public(&pub);
@@ -548,6 +624,7 @@ static void refresh_public_state(tr_panel_state_t *st) {
     (void)tr_settings_load_public_identity(st->public_device_id, sizeof(st->public_device_id),
                                            st->public_device_pw, sizeof(st->public_device_pw));
 
+    if (st->share_tab == TR_TAB_PUBLIC) refresh_public_peers(st, &pub);
     st->public_error[0] = '\0';
     st->public_enabled = false;
     st->public_status = TR_PUBLIC_STOPPED;
@@ -675,6 +752,12 @@ void tr_panel_merge_live_state(tr_panel_state_t *dst, const tr_panel_state_t *sr
         dst->direct_addr_index = 0;
     }
 
+    if (src->share_tab == TR_TAB_PUBLIC) {
+        dst->public_peer_count = src->public_peer_count;
+        dst->public_list_error = src->public_list_error;
+        memcpy(dst->public_peers, src->public_peers, sizeof(dst->public_peers));
+        if (dst->public_offset >= dst->public_peer_count) dst->public_offset = 0;
+    }
     dst->public_enabled = src->public_enabled;
     dst->public_status = src->public_status;
     snprintf(dst->public_device_id, sizeof(dst->public_device_id), "%s", src->public_device_id);
@@ -731,6 +814,9 @@ void tr_panel_populate_preview_state(tr_panel_state_t *st) {
     st->direct_addr_index = 0;
     snprintf(st->public_server_url, sizeof(st->public_server_url), "https://remote.example.com");
     snprintf(st->public_server_key, sizeof(st->public_server_key), "demo-key");
+    st->public_peer_count = 2;
+    st->public_peers[0] = (tr_public_peer_t){ "123456789", "Studio", true };
+    st->public_peers[1] = (tr_public_peer_t){ "321654987", "Laptop", false };
     st->public_enabled = true;
     st->public_status = TR_PUBLIC_ONLINE;
     snprintf(st->public_device_id, sizeof(st->public_device_id), "477517348");

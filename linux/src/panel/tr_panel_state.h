@@ -16,6 +16,14 @@ typedef enum {
     TR_TAB_PUBLIC = 2,
 } tr_share_tab_t;
 
+enum { TR_PUBLIC_MAX = 128, TR_PUBLIC_PAGE = 3 };
+typedef struct {
+    char id[16], name[80];
+    bool online;
+} tr_public_peer_t;
+
+long tr_panel_public_login(const char *base, const char *id, const char *password, char *link, size_t cap);
+
 typedef enum {
     TR_PUBLIC_STOPPED = 0,
     TR_PUBLIC_CONNECTING = 1,
@@ -27,9 +35,10 @@ typedef enum {
     TR_FOCUS_NONE = 0,
     TR_FOCUS_DIRECT_PORT = 1,
     TR_FOCUS_PUBLIC_REMOTE_ID = 2,
-    TR_FOCUS_PUBLIC_SERVER_URL = 3,
-    TR_FOCUS_PUBLIC_SERVER_KEY = 4,
-    TR_FOCUS_PUBLIC_PASSWORD = 5,
+    TR_FOCUS_PUBLIC_ACCESS,
+    TR_FOCUS_PUBLIC_SERVER_URL,
+    TR_FOCUS_PUBLIC_SERVER_KEY,
+    TR_FOCUS_PUBLIC_PASSWORD,
 } tr_panel_focus_t;
 
 typedef struct {
@@ -104,7 +113,10 @@ typedef struct {
     char public_device_id[32];
     char public_device_pw[64];
     char public_error[128];
-    char public_remote_id[32];
+    char public_remote_id[32], public_access[128];
+    tr_public_peer_t public_peers[TR_PUBLIC_MAX];
+    int public_peer_count, public_offset;
+    bool public_list_error;
     int64_t public_copied_until_ms;
     bool public_dirty;
     tr_panel_focus_t focus;

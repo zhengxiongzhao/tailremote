@@ -421,11 +421,11 @@ bool tr_omarchy_paste_text(char *out, size_t cap) {
     if (!out || cap == 0) return false;
     out[0] = '\0';
     if (!tr_proc_find_in_path("wl-paste")) return false;
-    const char *argv[] = { "wl-paste", "--no-newline", NULL };
+    const char *argv[] = { "wl-paste", "--no-newline", "--type", "text", NULL };
     char *buf = NULL;
     size_t len = 0;
     int exit_code = -1;
-    if (tr_proc_capture(argv, 300, cap - 1, false, &buf, &len, &exit_code) != 0 ||
+    if (tr_proc_capture(argv, 1200, cap - 1, false, &buf, &len, &exit_code) != 0 ||
         exit_code != 0 || !buf) {
         free(buf);
         return false;
