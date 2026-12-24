@@ -462,6 +462,7 @@ final class PeerRow {
         wakeFeedback: HubViewModel.WakeFeedback? = nil,
         copiedURL: Bool = false,
         publicDetail: String? = nil,
+        onRemove: (() -> Void)? = nil,
         onConnect: @escaping (DesktopPeer) -> Void,
         onWake: @escaping (DesktopPeer) -> Void,
         onCopyURL: @escaping (DesktopPeer) -> Void,
@@ -542,6 +543,12 @@ final class PeerRow {
 
         let spacer = HubTheme.makeSpacer(priority: .init(1))
         let row = HubTheme.makeStack([badge.view, textStack, spacer, connectButton, wakeButton], orientation: .horizontal, alignment: .centerY, spacing: 12)
+        if let onRemove {
+            let remove = ModernButton(variant: .icon, compact: true, minWidth: 28, leadingSymbol: "trash", onClick: onRemove)
+            remove.toolTip = AppLanguage.t("public.remove")
+            remove.customAccessibilityLabel = AppLanguage.t("public.remove") + " " + peer.name
+            row.addArrangedSubview(remove)
+        }
         view.addSubview(row)
         row.pinEdges(to: view, horizontal: 16, vertical: 10)
 

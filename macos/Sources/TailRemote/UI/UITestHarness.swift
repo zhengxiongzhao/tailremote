@@ -151,6 +151,8 @@ enum UITestHarness {
         win.layoutIfNeeded()
         check(!vc.permissionsBanner.view.isHidden && vc.shareCard.isHidden, "smoke-perms")
         check(!vc.titlebarTabsContainer.isHidden, "smoke-tabs-visible-without-perms")
+        let store = PublicDeviceStore("https://" + UUID().uuidString + ".invalid")
+        model.publicConfig.serverURL = store.server
         var loadedDevices = false
         vc.fetchPublicPeers = { _ in
             loadedDevices = true
@@ -170,18 +172,19 @@ enum UITestHarness {
             return view.subviews.flatMap(visibleActions)
         }
         let actions = visibleActions(vc.peersCard)
-        check(actions.count == 1, "smoke-public-online-action-only")
+        check(actions.count == 3, "smoke-public-connect-and-two-removals")
         check(actions[0].accessibilityPerformPress() && vc.remoteID.stringValue == "123456789", "smoke-public-select")
         win.makeFirstResponder(nil)
         check(win.contentMaxSize.width >= 800 && win.contentMaxSize.height >= 800, "smoke-size-limits")
         resize(win, height: 720, width: 800)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         check(abs(win.frame.width - 800) < 1, "smoke-public-wide-after-layout")
+        check(abs(vc.remoteID.frame.midY - vc.accessPassword.frame.midY) < 1, "smoke-compact-row")
         let wideID = vc.remoteID.frame.width
         resize(win, height: HubTheme.minHeight, width: HubTheme.minWidth)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         check(abs(win.frame.width - HubTheme.minWidth) < 1, "smoke-public-narrow-after-layout")
-        check(wideID > vc.remoteID.frame.width + 200, "smoke-public-flexible-width")
+        check(wideID > vc.remoteID.frame.width + 140, "smoke-public-flexible-width")
         resize(win, height: 540)
         check(vc.remoteID.window === win && vc.remoteID.frame.width > 100, "smoke-viewer-visible")
         check(vc.accessPassword.window === win && vc.accessPassword.frame.width > 100, "smoke-access-visible")
@@ -196,6 +199,30 @@ enum UITestHarness {
         win.makeFirstResponder(nil)
         var opened: URL?
         vc.openLogin = { opened = $0; return true }
+        let ticket = URL(string: store.server + "/_open#test")!
+        vc.authenticate = { url, id, password in
+            check(url.path == "/_login" && id == "123456789" && password == "test-only", "smoke-credentials")
+            return ticket
+        }
+        vc.accessPassword.stringValue = "test-only"
+        check(vc.connectButton.accessibilityPerformPress(), "smoke-save-login")
+        pumpUntil { opened == ticket && vc.connectButton.isEnabled }
+        check(opened == ticket && vc.accessPassword.stringValue.isEmpty, "smoke-handoff")
+        opened = nil
+        check(visibleActions(vc.peersCard).first?.accessibilityPerformPress() == true, "smoke-reconnect")
+        pumpUntil { opened == ticket && vc.connectButton.isEnabled }
+        check(opened == ticket, "smoke-auto-login")
+        check(visibleActions(vc.peersCard)[1].accessibilityPerformPress(), "smoke-trash")
+        guard let sheet = win.attachedSheet else { fail("smoke-confirm-removal") }
+        win.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        pumpUntil(timeout: 2) { visibleActions(vc.peersCard).count == 1 }
+        check(store.recent.isEmpty && store.removed == ["123456789"] && visibleActions(vc.peersCard).count == 1, "smoke-remove")
+        do { check(try store.password(for: "123456789") == nil, "smoke-password-deleted") }
+        catch { fail("smoke-keychain") }
+        check(store.connected("123456789", newPassword: nil) && store.removed.isEmpty, "smoke-restore-device")
+        UserDefaults.standard.removeObject(forKey: "public.recent." + store.server)
+        UserDefaults.standard.removeObject(forKey: "public.removed." + store.server)
+        opened = nil
         vc.publicCard.serverURLField.stringValue = "https://example.org:8443/"
         vc.remoteID.stringValue = "123abc"
         check(vc.connectButton.accessibilityPerformPress() && opened == nil, "smoke-invalid-id")

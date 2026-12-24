@@ -36,14 +36,15 @@ final class HubViewController: NSViewController {
     let publicCard = PublicShareCard()
 
     private let viewerCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
-    private let viewerTitle = HubTheme.makeLabel("", size: 15, weight: .semibold)
+    private let viewerTitle = HubTheme.makeLabel("", size: 12, weight: .semibold)
     let remoteID = NSTextField()
     let accessPassword = NSSecureTextField()
     private let refreshPublic = ModernButton(variant: .secondary, compact: true)
     private var peerRequest: Task<Void, Never>?
-    let connectButton = ModernButton(variant: .primary, compact: false)
+    let connectButton = ModernButton(variant: .primary, compact: true)
     private let viewerError = HubTheme.makeLabel("", size: 12, color: .systemOrange)
     var fetchPublicPeers: (PublicServerConfig) async throws -> [PublicPeer] = { try await PublicViewer.shared.peers($0) }
+    var authenticate: (URL, String, String) async throws -> URL = { try await PublicViewer.shared.login($0, id: $1, password: $2) }
     var openLogin: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     private let devicesSection = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 9)
 
@@ -170,7 +171,7 @@ final class HubViewController: NSViewController {
 
         remoteID.translatesAutoresizingMaskIntoConstraints = false
         remoteID.bezelStyle = .roundedBezel
-        remoteID.controlSize = .large
+        remoteID.controlSize = .regular
         remoteID.cell?.usesSingleLineMode = true
         remoteID.cell?.isScrollable = true
         remoteID.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -180,17 +181,18 @@ final class HubViewController: NSViewController {
         connectButton.onClick = { [weak self] in self?.connectRemote() }
         viewerError.isHidden = true
         accessPassword.bezelStyle = .roundedBezel
-        accessPassword.controlSize = .large
+        accessPassword.controlSize = .regular
         accessPassword.cell?.isScrollable = true
         accessPassword.target = self
         accessPassword.action = #selector(connectRemote)
         (accessPassword.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
         accessPassword.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         refreshPublic.onClick = { [weak self] in self?.refreshPublicPeers() }
-        let row = HubTheme.makeStack([accessPassword, connectButton], orientation: .horizontal, alignment: .centerY, spacing: 10)
-        let viewer = HubTheme.makeStack([viewerTitle, remoteID, row, viewerError], orientation: .vertical, alignment: .width, spacing: 10)
+        let row = HubTheme.makeStack([remoteID, accessPassword, connectButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        remoteID.widthAnchor.constraint(equalTo: accessPassword.widthAnchor).isActive = true
+        let viewer = HubTheme.makeStack([viewerTitle, row, viewerError], orientation: .vertical, alignment: .width, spacing: 6)
         viewerCard.addSubview(viewer)
-        viewer.pinEdges(to: viewerCard, inset: 16)
+        viewer.pinEdges(to: viewerCard, horizontal: 14, vertical: 10)
         bodyStack.addArrangedSubview(viewerCard)
 
         // Share section
@@ -200,7 +202,6 @@ final class HubViewController: NSViewController {
         shareCardContent.pinEdges(to: shareCard, inset: 16)
 
         let shareSection = HubTheme.makeStack([shareTitleLabel, permissionsBanner.view, shareCard], orientation: .vertical, alignment: .width, spacing: 9)
-        bodyStack.addArrangedSubview(shareSection)
 
         // Devices section
         devicesSpinner.style = .spinning
@@ -230,6 +231,7 @@ final class HubViewController: NSViewController {
 
         [devicesHeader, emptyCard, peersCard].forEach { devicesSection.addArrangedSubview($0) }
         bodyStack.addArrangedSubview(devicesSection)
+        bodyStack.addArrangedSubview(shareSection)
 
         // 3. Footer Divider & Footer Bar
         let footerDivider = HubTheme.makeDivider(alpha: 0.5)
@@ -291,12 +293,14 @@ final class HubViewController: NSViewController {
         peerRequest = Task { [weak self, fetchPublicPeers] in
             let result = try? await fetchPublicPeers(pub.config)
             guard !Task.isCancelled, let self else { return }
-            let ids = UserDefaults.standard.stringArray(forKey: "public.recent." + pub.config.serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) ?? []
+            let store = PublicDeviceStore(pub.config.serverURL)
+            let ids = store.recent
+            let removed = Set(store.removed)
             var peers = result ?? []
             for id in ids where !peers.contains(where: { $0.id == id }) {
                 peers.append(PublicPeer(id: id, name: nil, online: false))
             }
-            peers.removeAll { $0.id == pub.deviceID }
+            peers.removeAll { $0.id == pub.deviceID || removed.contains($0.id) }
             peers.sort { (ids.firstIndex(of: $0.id) ?? Int.max) < (ids.firstIndex(of: $1.id) ?? Int.max) }
             devicesSpinner.stopAnimation(nil)
             devicesSpinner.isHidden = true
@@ -323,7 +327,12 @@ final class HubViewController: NSViewController {
                 let detail = [name == peer.id ? nil : peer.id, ids.contains(peer.id) ? AppLanguage.t("public.recent") : nil]
                     .compactMap { $0 }.joined(separator: " · ")
                 let row = PeerRow(peer: device, incoming: false, isConnecting: false, publicDetail: detail,
-                                  onConnect: select, onWake: { _ in }, onCopyURL: select, onOpenTroubleshooting: {})
+                                  onRemove: { [weak self] in self?.confirmRemoval(device, store: store) },
+                                  onConnect: { [weak self] target in
+                                      guard let self, connectButton.isEnabled else { return }
+                                      select(target)
+                                      startRemoteConnection(savedFor: store)
+                                  }, onWake: { _ in }, onCopyURL: select, onOpenTroubleshooting: {})
                 peerRowsByID[peer.id] = row
                 appendPeerRow(row)
             }
@@ -331,7 +340,35 @@ final class HubViewController: NSViewController {
         }
     }
 
-    private func login(_ url: URL, id: String, password: String, server: String) {
+    private func confirmRemoval(_ device: DesktopPeer, store: PublicDeviceStore) {
+        guard let window = view.window, connectButton.isEnabled else { return }
+        let alert = NSAlert()
+        alert.messageText = AppLanguage.shared.t("public.removeTitle", ["name": device.name])
+        alert.informativeText = AppLanguage.t("public.removeHint")
+        alert.addButton(withTitle: AppLanguage.t("public.cancel"))
+        alert.addButton(withTitle: AppLanguage.t("public.remove")).hasDestructiveAction = true
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertSecondButtonReturn, let self else { return }
+            guard store.remove(device.id) else {
+                viewerError.stringValue = AppLanguage.t("public.keychain")
+                viewerError.isHidden = false
+                viewerCard.scrollToVisible(viewerCard.bounds)
+                return
+            }
+            if normalizedID == device.id {
+                remoteID.stringValue = ""
+                accessPassword.stringValue = ""
+                viewerError.isHidden = true
+            }
+            refreshPublicPeers()
+        }
+    }
+
+    private var normalizedID: String {
+        remoteID.stringValue.filter { !$0.isWhitespace && $0 != "-" }
+    }
+
+    private func login(_ url: URL, id: String, password: String, server: String, saved: Bool) {
         connectButton.isEnabled = false
         Task { [weak self] in
             guard let self else { return }
@@ -341,36 +378,58 @@ final class HubViewController: NSViewController {
                 notifyDesiredHeight()
             }
             do {
-                let link = try await PublicViewer.shared.login(url, id: id, password: password)
-                guard publicCard.serverURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == server,
-                      remoteID.stringValue.filter({ !$0.isWhitespace && $0 != "-" }) == id else { return }
+                let link = try await authenticate(url, id, password)
+                guard PublicDeviceStore(publicCard.serverURLField.stringValue).server == PublicDeviceStore(server).server,
+                      normalizedID == id else { return }
                 guard openLogin(link) else { viewerError.stringValue = AppLanguage.t("public.openFailed"); return }
                 accessPassword.stringValue = ""
-                let key = "public.recent." + server.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-                let ids = UserDefaults.standard.stringArray(forKey: key) ?? []
-                UserDefaults.standard.set([id] + ids.filter { $0 != id }.prefix(49), forKey: key)
+                if !PublicDeviceStore(server).connected(id, newPassword: saved ? nil : password) {
+                    viewerError.stringValue = AppLanguage.t("public.saveFailed")
+                }
                 refreshPublicPeers()
             } catch {
+                if saved {
+                    viewerCard.scrollToVisible(viewerCard.bounds)
+                    view.window?.makeFirstResponder(accessPassword)
+                }
                 viewerError.stringValue = AppLanguage.t((error as? URLError)?.code == .userAuthenticationRequired ? "public.denied" : "public.failed")
             }
         }
     }
 
     @objc private func connectRemote() {
-        let id = remoteID.stringValue.filter { !$0.isWhitespace && $0 != "-" }
-        let server = publicCard.serverURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !(6...12).contains(id.utf8.count) || !id.utf8.allSatisfy({ (48...57).contains($0) }) {
+        startRemoteConnection(savedFor: nil)
+    }
+
+    private func startRemoteConnection(savedFor store: PublicDeviceStore?) {
+        guard connectButton.isEnabled else { return }
+        let id = normalizedID
+        let server = store?.server ?? publicCard.serverURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let store, store.server != PublicDeviceStore(publicCard.serverURLField.stringValue).server {
+            viewerError.stringValue = AppLanguage.t("public.unsaved")
+        } else if !(6...12).contains(id.utf8.count) || !id.utf8.allSatisfy({ (48...57).contains($0) }) {
             viewerError.stringValue = AppLanguage.t("public.invalidID")
         } else if var parts = URLComponents(string: server),
                   ["http", "https"].contains(parts.scheme?.lowercased() ?? ""),
                   parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
                   parts.port.map({ (1...65535).contains($0) }) ?? true {
             parts.path = "/_login"
-            parts.query = accessPassword.stringValue.isEmpty ? "id=" + id : nil
+            parts.query = store == nil && accessPassword.stringValue.isEmpty ? "id=" + id : nil
             parts.fragment = nil
-            if !accessPassword.stringValue.isEmpty, let url = parts.url {
+            if let store, let url = parts.url {
+                do {
+                    if let password = try store.password(for: id) {
+                        viewerError.stringValue = ""
+                        login(url, id: id, password: password, server: server, saved: true)
+                    } else {
+                        viewerError.stringValue = AppLanguage.t("public.enter")
+                    }
+                } catch {
+                    viewerError.stringValue = AppLanguage.t("public.keychain")
+                }
+            } else if !accessPassword.stringValue.isEmpty, let url = parts.url {
                 viewerError.stringValue = ""
-                login(url, id: id, password: accessPassword.stringValue, server: server)
+                login(url, id: id, password: accessPassword.stringValue, server: server, saved: false)
             } else {
                 viewerError.stringValue = parts.url.map(openLogin) == true ? "" : AppLanguage.t("public.openFailed")
             }
@@ -439,6 +498,7 @@ final class HubViewController: NSViewController {
         viewerCard.isHidden = state.shareTab != .publicServer
         refreshPublic.isHidden = state.shareTab != .publicServer
         viewerTitle.stringValue = lang.t("public.viewer")
+        accessPassword.toolTip = lang.t("public.enter")
         accessPassword.placeholderString = lang.t("public.access")
         accessPassword.setAccessibilityLabel(lang.t("public.access"))
         refreshPublic.configure(title: lang.t("public.refresh"))
