@@ -151,13 +151,26 @@ enum UITestHarness {
         win.layoutIfNeeded()
         check(!vc.permissionsBanner.view.isHidden && vc.shareCard.isHidden, "smoke-perms")
         check(!vc.titlebarTabsContainer.isHidden, "smoke-tabs-visible-without-perms")
+        var loadedDevices = false
+        vc.fetchPublicPeers = { _ in
+            loadedDevices = true
+            return [PublicPeer(id: "123456789", name: "Studio", online: true),
+                    PublicPeer(id: "987654321", name: String(repeating: "Laptop ", count: 10), online: false)]
+        }
         check(vc.publicTabBtn.control.accessibilityPerformPress(), "smoke-tab-public-no-perms")
+        pumpUntil { loadedDevices }
+        check(loadedDevices, "smoke-public-rows")
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
         win.layoutIfNeeded()
         check(model.shareTab == .publicServer && !vc.shareCard.isHidden && !vc.publicCard.view.isHidden, "smoke-public-visible-without-perms")
         check(win.contentMaxSize.width >= 800 && win.contentMaxSize.height >= 800, "smoke-size-limits")
         resize(win, height: 720, width: 800)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+        check(abs(win.frame.width - 800) < 1, "smoke-public-wide-after-layout")
         let wideID = vc.remoteID.frame.width
         resize(win, height: HubTheme.minHeight, width: HubTheme.minWidth)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+        check(abs(win.frame.width - HubTheme.minWidth) < 1, "smoke-public-narrow-after-layout")
         check(wideID > vc.remoteID.frame.width + 200, "smoke-public-flexible-width")
         resize(win, height: 540)
         check(vc.remoteID.window === win && vc.remoteID.frame.width > 100, "smoke-viewer-visible")

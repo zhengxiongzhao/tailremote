@@ -45,6 +45,7 @@ final class HubViewController: NSViewController {
     private var peerRequest: Task<Void, Never>?
     let connectButton = ModernButton(variant: .primary, compact: false)
     private let viewerError = HubTheme.makeLabel("", size: 12, color: .systemOrange)
+    var fetchPublicPeers: (PublicServerConfig) async throws -> [PublicPeer] = { try await PublicViewer.shared.peers($0) }
     var openLogin: (URL) -> Bool = { NSWorkspace.shared.open($0) }
     private let devicesSection = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 9)
 
@@ -283,8 +284,8 @@ final class HubViewController: NSViewController {
         guard let state = renderedState, state.shareTab == .publicServer else { return }
         let pub = state.publicServer
         peerRequest?.cancel()
-        peerRequest = Task { [weak self] in
-            let result = try? await PublicViewer.shared.peers(pub.config)
+        peerRequest = Task { [weak self, fetchPublicPeers] in
+            let result = try? await fetchPublicPeers(pub.config)
             guard !Task.isCancelled, let self else { return }
             let ids = UserDefaults.standard.stringArray(forKey: "public.recent." + pub.config.serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) ?? []
             var peers = result ?? []
@@ -301,7 +302,7 @@ final class HubViewController: NSViewController {
                 let label = [peer.name ?? "", peer.id].filter { !$0.isEmpty }.joined(separator: " · ")
                 let status = AppLanguage.t(peer.online ? "public.up" : "public.down")
                 let recent = ids.contains(peer.id) ? AppLanguage.t("public.recent") + " · " : ""
-                let button = ModernButton(variant: .secondary, compact: true, title: label + "    " + recent + status)
+                let button = ModernButton(variant: .secondary, compact: true, fillsWidth: true, title: label + "    " + recent + status)
                 button.onClick = { [weak self] in
                     guard let self else { return }
                     remoteID.stringValue = peer.id
