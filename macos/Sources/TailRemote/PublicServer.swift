@@ -154,15 +154,9 @@ final class PublicServerManager {
         let gen = generation
         lineBuffer = ""
 
-        var args = ["--server", serverURL, "--local-port", String(localPort)]
+        var args = ["--server", serverURL, "--local-port", String(localPort), "--identity", PublicServerIdentity.defaultURL.path]
         let key = config.serverKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !key.isEmpty {
-            args.append(contentsOf: ["--key", key])
-        }
         let pw = config.password.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !pw.isEmpty {
-            args.append(contentsOf: ["--password", pw])
-        }
         if config.insecureTLS {
             args.append("--insecure-tls")
         }
@@ -171,6 +165,7 @@ final class PublicServerManager {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: binary)
         proc.arguments = args
+        proc.environment = ["TR_SERVER_KEY": key, "TR_PASSWORD": pw, "HOME": NSHomeDirectory()]
         proc.standardOutput = pipe
         proc.standardError = pipe
 

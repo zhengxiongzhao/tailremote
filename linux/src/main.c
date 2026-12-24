@@ -4,6 +4,7 @@
 #include "tr_json.h"
 #include "tr_omarchy.h"
 #include "panel/tr_panel.h"
+#include "tr_proc.h"
 #include "tr_settings.h"
 #include "tr_tailscale.h"
 #include "util/tr_diag.h"
@@ -68,6 +69,8 @@ static void print_help(void) {
         "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
         "  tailremote up [options]     Start the TailRemote host server\n"
         "  tailremote public [options] Connect to a TailRemote public server (tailremote-agent)\n"
+        "  tailremote public status    Show public server URL, device ID, and password\n"
+        "  tailremote public connect <id> [--server <url>]  Open /_login?id=<id> in browser\n"
         "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
@@ -321,9 +324,9 @@ static const char *detect_platform_tag(const tr_jv_t *status_root) {
     return "linux/wayland";
 }
 
-static bool read_public_device_id(char *out, size_t cap) {
-    if (!out || cap == 0) return false;
-    out[0] = '\0';
+static bool read_public_info(char *id_out, size_t id_cap, char *pw_out, size_t pw_cap) {
+    if (id_out && id_cap > 0) id_out[0] = '\0';
+    if (pw_out && pw_cap > 0) pw_out[0] = '\0';
     char dir[PATH_MAX];
     if (!tr_settings_config_dir(dir, sizeof(dir))) return false;
     char path[PATH_MAX];
@@ -337,21 +340,146 @@ static bool read_public_device_id(char *out, size_t cap) {
     buf[r] = '\0';
     tr_jv_t *doc = tr_json_parse(buf, r);
     const char *did = tr_jv_str(tr_jv_get(doc, "deviceId"), "");
+    const char *pw = tr_jv_str(tr_jv_get(doc, "password"), "");
     bool ok = did[0] != '\0';
-    if (ok) snprintf(out, cap, "%s", did);
+    if (ok && id_out && id_cap > 0) snprintf(id_out, id_cap, "%s", did);
+    if (pw[0] != '\0' && pw_out && pw_cap > 0) snprintf(pw_out, pw_cap, "%s", pw);
     tr_json_free(doc);
     return ok;
 }
 
+static bool read_public_device_id(char *out, size_t cap) {
+    return read_public_info(out, cap, NULL, 0);
+}
+
+static bool read_public_env_server(char *out, size_t cap) {
+    if (!out || cap == 0) return false;
+    out[0] = '\0';
+    const char *env = getenv("TR_SERVER");
+    if (env && env[0] != '\0') {
+        snprintf(out, cap, "%s", env);
+        return true;
+    }
+    char dir[PATH_MAX];
+    if (!tr_settings_config_dir(dir, sizeof(dir))) return false;
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "%s/public.env", dir);
+    if (n <= 0 || (size_t)n >= sizeof(path)) return false;
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char line[512];
+    bool found = false;
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (strncmp(p, "TR_SERVER=", 10) != 0) continue;
+        p += 10;
+        size_t len = strlen(p);
+        while (len > 0 && (p[len - 1] == '\n' || p[len - 1] == '\r' || p[len - 1] == ' ' || p[len - 1] == '\t')) {
+            p[--len] = '\0';
+        }
+        if (len >= 2 && ((p[0] == '"' && p[len - 1] == '"') || (p[0] == '\'' && p[len - 1] == '\''))) {
+            p[len - 1] = '\0';
+            ++p;
+        }
+        if (p[0] != '\0') {
+            snprintf(out, cap, "%s", p);
+            found = true;
+            break;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
+static int cmd_public_connect(int argc, char **argv) {
+    const char *raw_id = NULL;
+    const char *server_arg = NULL;
+    for (int i = 0; i < argc; ++i) {
+        if (strcmp(argv[i], "--server") == 0 && i + 1 < argc) {
+            server_arg = argv[++i];
+        } else if (argv[i][0] != '-' && !raw_id) {
+            raw_id = argv[i];
+        } else {
+            fprintf(stderr, "Usage: tailremote public connect <6-12 digit id> [--server <url>]\n");
+            return 2;
+        }
+    }
+    if (!raw_id) {
+        fprintf(stderr, "Usage: tailremote public connect <6-12 digit id> [--server <url>]\n");
+        return 2;
+    }
+    char id[16];
+    size_t id_len = 0;
+    for (const char *p = raw_id; *p; ++p) {
+        if (*p == ' ' || *p == '\t' || *p == '-') continue;
+        if (*p < '0' || *p > '9' || id_len >= 12) {
+            fprintf(stderr, "Invalid device ID (expected 6-12 digits): %s\n", raw_id);
+            return 2;
+        }
+        id[id_len++] = *p;
+    }
+    id[id_len] = '\0';
+    if (id_len < 6) {
+        fprintf(stderr, "Invalid device ID (expected 6-12 digits): %s\n", raw_id);
+        return 2;
+    }
+    char server[384];
+    if (server_arg && server_arg[0] != '\0') {
+        snprintf(server, sizeof(server), "%s", server_arg);
+    } else if (!read_public_env_server(server, sizeof(server))) {
+        fprintf(stderr, "Public server URL not configured (pass --server or set TR_SERVER in ~/.config/tailremote/public.env)\n");
+        return 1;
+    }
+    size_t slen = strlen(server);
+    while (slen > 0 && server[slen - 1] == '/') server[--slen] = '\0';
+    size_t prefix = 0;
+    if (strncmp(server, "https://", 8) == 0) prefix = 8;
+    else if (strncmp(server, "http://", 7) == 0) prefix = 7;
+    if (prefix == 0 || slen <= prefix) {
+        fprintf(stderr, "Invalid server URL (expected http:// or https://): %s\n", server);
+        return 2;
+    }
+    for (size_t i = prefix; i < slen; ++i) {
+        unsigned char c = (unsigned char)server[i];
+        if (c <= 0x20 || c == 0x7f) {
+            fprintf(stderr, "Invalid server URL: %s\n", server);
+            return 2;
+        }
+    }
+    char url[448];
+    snprintf(url, sizeof(url), "%s/_login?id=%s", server, id);
+    printf("%s\n", url);
+    if (tr_proc_find_in_path("omarchy-launch-webapp")) {
+        const char *launch_argv[] = { "omarchy-launch-webapp", url, NULL };
+        (void)tr_proc_spawn_detached(launch_argv, NULL);
+        return 0;
+    }
+    if (tr_proc_find_in_path("xdg-open")) {
+        const char *launch_argv[] = { "xdg-open", url, NULL };
+        (void)tr_proc_spawn_detached(launch_argv, NULL);
+        return 0;
+    }
+    return 0;
+}
+
 static int cmd_public(int argc, char **argv) {
     if (argc > 0 && strcmp(argv[0], "status") == 0) {
-        char did[64];
-        if (read_public_device_id(did, sizeof(did))) {
+        char srv[384];
+        if (read_public_env_server(srv, sizeof(srv))) {
+            printf("Server:     %s\n", srv);
+        }
+        char did[64], pw[64];
+        if (read_public_info(did, sizeof(did), pw, sizeof(pw))) {
             printf("Public ID:  %s\n", did);
+            if (pw[0] != '\0') printf("Password:   %s\n", pw);
             return 0;
         }
         printf("Public ID:  not configured\n");
         return 1;
+    }
+    if (argc > 0 && strcmp(argv[0], "connect") == 0) {
+        return cmd_public_connect(argc - 1, argv + 1);
     }
     char **exec_argv = (char **)calloc((size_t)argc + 2, sizeof(char *));
     if (!exec_argv) return 1;

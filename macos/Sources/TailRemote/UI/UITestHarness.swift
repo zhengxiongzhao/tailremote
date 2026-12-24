@@ -144,6 +144,7 @@ enum UITestHarness {
         }
 
         model.performBatch {
+            model.shareTab = .tailscale
             model.screenRecording = false
             model.accessibility = false
         }
@@ -153,6 +154,15 @@ enum UITestHarness {
         check(vc.publicTabBtn.control.accessibilityPerformPress(), "smoke-tab-public-no-perms")
         win.layoutIfNeeded()
         check(model.shareTab == .publicServer && !vc.shareCard.isHidden && !vc.publicCard.view.isHidden, "smoke-public-visible-without-perms")
+        check(vc.remoteID.window === win && vc.remoteID.frame.width > 100, "smoke-viewer-visible")
+        var opened: URL?
+        vc.openLogin = { opened = $0; return true }
+        vc.publicCard.serverURLField.stringValue = "https://example.org:8443/"
+        vc.remoteID.stringValue = "123abc"
+        check(vc.connectButton.accessibilityPerformPress() && opened == nil, "smoke-invalid-id")
+        vc.remoteID.stringValue = "012 345 678"
+        check(vc.connectButton.accessibilityPerformPress(), "smoke-connect")
+        check(opened?.absoluteString == "https://example.org:8443/_login?id=012345678", "smoke-login-url")
         check(vc.tailscaleTabBtn.control.accessibilityPerformPress(), "smoke-tab-ts-restore")
         win.layoutIfNeeded()
         check(vc.shareCard.isHidden, "smoke-perms-restored")

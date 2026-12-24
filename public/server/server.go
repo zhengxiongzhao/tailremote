@@ -329,12 +329,13 @@ button{background:#2563eb;color:#fff;border:0;font-weight:600;cursor:pointer}
 </style>
 <h2>TailRemote</h2>
 <form method="post" action="/_login">
-<input id="did" name="id" inputmode="numeric" placeholder="Device ID" autocomplete="username" required>
+<input id="did" name="id" value="%s" inputmode="numeric" placeholder="Device ID" autocomplete="username" required>
 <input name="password" type="password" placeholder="Access password" autocomplete="current-password" required>
 <button>Connect</button>
 </form><p class="e">%s</p>
 <div id="rec" class="rec"></div>
 <script>
+if(document.getElementById('did').value)document.querySelector('input[name=password]').focus();
 try{
   var k='tr_recent_ids',ids=JSON.parse(localStorage.getItem(k)||'[]'),box=document.getElementById('rec'),inp=document.getElementById('did');
   if(Array.isArray(ids))ids.slice(0,6).forEach(function(id){if(/^[0-9]{6,12}$/.test(id)){var b=document.createElement('button');b.type='button';b.className='chip';b.textContent=id;b.onclick=function(){inp.value=id};box.appendChild(b)}});
@@ -344,8 +345,15 @@ try{
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	id := strings.TrimSpace(r.FormValue("id"))
+	if !idPattern.MatchString(id) {
+		id = ""
+	}
 	if r.Method == http.MethodGet {
-		fmt.Fprintf(w, loginPage, "")
+		fmt.Fprintf(w, loginPage, id, "")
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -354,13 +362,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	deny := func(code int, msg string) {
 		w.WriteHeader(code)
-		fmt.Fprintf(w, loginPage, msg)
+		fmt.Fprintf(w, loginPage, id, msg)
 	}
 	if s.limited(r) {
 		deny(http.StatusTooManyRequests, "Too many attempts. Try again in a minute.")
 		return
 	}
-	id, password := strings.TrimSpace(r.FormValue("id")), r.FormValue("password")
+	password := r.PostFormValue("password")
 	s.mu.Lock()
 	dev := s.online[id]
 	s.mu.Unlock()

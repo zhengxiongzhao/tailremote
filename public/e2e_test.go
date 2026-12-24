@@ -51,10 +51,10 @@ func fakeHost(t *testing.T) (addr string, udpPort int) {
 			http.Error(w, `{"error":"Authentication required."}`, http.StatusUnauthorized)
 			return
 		}
-			if c, err := r.Cookie("tr_direct"); err != nil || c.Value != hostToken {
-				http.Error(w, `{"error":"Direct authentication required."}`, http.StatusUnauthorized)
-				return
-			}
+		if c, err := r.Cookie("tr_direct"); err != nil || c.Value != hostToken {
+			http.Error(w, `{"error":"Direct authentication required."}`, http.StatusUnauthorized)
+			return
+		}
 		if r.Method == http.MethodPost {
 			if o := r.Header.Get("Origin"); o != "http://"+r.Host {
 				http.Error(w, "bad origin "+o, http.StatusForbidden)
@@ -366,4 +366,23 @@ func TestDualPasswordLogoutAndAdminAPI(t *testing.T) {
 		t.Fatalf("reload state failed: %v", err)
 	}
 	_ = srv2
+}
+
+func TestViewerLoginPrefill(t *testing.T) {
+	min, max := freeUDPRange(t)
+	s, err := server.New(server.Config{PublicIP: net.IPv4(127, 0, 0, 1), UDPMin: min, UDPMax: max})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"012345678", "12345", "1234567891234", "123456\" autofocus"} {
+		w := httptest.NewRecorder()
+		s.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/_login?id="+url.QueryEscape(id), nil))
+		want := ""
+		if id == "012345678" {
+			want = id
+		}
+		if w.Code != 200 || !strings.Contains(w.Body.String(), `name="id" value="`+want+`"`) {
+			t.Fatalf("prefill %q", id)
+		}
+	}
 }

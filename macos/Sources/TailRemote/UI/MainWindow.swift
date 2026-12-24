@@ -35,6 +35,14 @@ final class HubViewController: NSViewController {
     let directCard = DirectShareCard()
     let publicCard = PublicShareCard()
 
+    private let viewerCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
+    private let viewerTitle = HubTheme.makeLabel("", size: 15, weight: .semibold)
+    let remoteID = NSTextField()
+    let connectButton = ModernButton(variant: .primary, compact: false)
+    private let viewerError = HubTheme.makeLabel("", size: 12, color: .systemOrange)
+    var openLogin: (URL) -> Bool = { NSWorkspace.shared.open($0) }
+    private let devicesSection = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 9)
+
     // Devices section
     private let devicesTitleLabel = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
     private let devicesSpinner = NSProgressIndicator()
@@ -155,6 +163,23 @@ final class HubViewController: NSViewController {
         documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor).isActive = true
         bodyStack.pinEdges(to: documentView, top: 10, leading: 18, bottom: 18, trailing: 18)
 
+        remoteID.translatesAutoresizingMaskIntoConstraints = false
+        remoteID.bezelStyle = .roundedBezel
+        remoteID.controlSize = .large
+        remoteID.cell?.usesSingleLineMode = true
+        remoteID.cell?.isScrollable = true
+        remoteID.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        remoteID.target = self
+        remoteID.action = #selector(connectRemote)
+        (remoteID.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        connectButton.onClick = { [weak self] in self?.connectRemote() }
+        viewerError.isHidden = true
+        let row = HubTheme.makeStack([remoteID, connectButton], orientation: .horizontal, alignment: .centerY, spacing: 10)
+        let viewer = HubTheme.makeStack([viewerTitle, row, viewerError], orientation: .vertical, alignment: .width, spacing: 10)
+        viewerCard.addSubview(viewer)
+        viewer.pinEdges(to: viewerCard, inset: 16)
+        bodyStack.addArrangedSubview(viewerCard)
+
         // Share section
         permissionsBanner = PermissionsBanner { [weak self] kind in self?.model.requestPermission(kind) }
         let shareCardContent = HubTheme.makeStack([tailscaleCard.view, directCard.view, publicCard.view], orientation: .vertical, alignment: .width, spacing: 0)
@@ -190,7 +215,7 @@ final class HubViewController: NSViewController {
         peersCard.addSubview(peersStack)
         peersStack.pinEdges(to: peersCard)
 
-        let devicesSection = HubTheme.makeStack([devicesHeader, emptyCard, peersCard], orientation: .vertical, alignment: .width, spacing: 9)
+        [devicesHeader, emptyCard, peersCard].forEach { devicesSection.addArrangedSubview($0) }
         bodyStack.addArrangedSubview(devicesSection)
 
         // 3. Footer Divider & Footer Bar
@@ -238,6 +263,26 @@ final class HubViewController: NSViewController {
             footerBar.trailingAnchor.constraint(equalTo: rootView.trailingAnchor),
             footerBar.bottomAnchor.constraint(equalTo: rootView.bottomAnchor)
         ])
+    }
+
+    @objc private func connectRemote() {
+        let id = remoteID.stringValue.filter { !$0.isWhitespace && $0 != "-" }
+        let server = publicCard.serverURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !(6...12).contains(id.utf8.count) || !id.utf8.allSatisfy({ (48...57).contains($0) }) {
+            viewerError.stringValue = AppLanguage.t("public.invalidID")
+        } else if var parts = URLComponents(string: server),
+                  ["http", "https"].contains(parts.scheme?.lowercased() ?? ""),
+                  parts.host?.isEmpty == false, parts.user == nil, parts.password == nil,
+                  parts.port.map({ (1...65535).contains($0) }) ?? true {
+            parts.path = "/_login"
+            parts.query = "id=" + id
+            parts.fragment = nil
+            viewerError.stringValue = parts.url.map(openLogin) == true ? "" : AppLanguage.t("public.openFailed")
+        } else {
+            viewerError.stringValue = AppLanguage.t("public.invalidURL")
+        }
+        viewerError.isHidden = viewerError.stringValue.isEmpty
+        notifyDesiredHeight()
     }
 
     private func bindCallbacks() {
@@ -289,6 +334,13 @@ final class HubViewController: NSViewController {
         publicTabBtn.setTitle(lang.t("public.tab"))
         publicTabBtn.update(selected: state.shareTab == .publicServer, active: pubActive)
         titlebarTabsContainer.isHidden = false
+
+        viewerCard.isHidden = state.shareTab != .publicServer
+        devicesSection.isHidden = state.shareTab == .publicServer
+        viewerTitle.stringValue = lang.t("public.viewer")
+        remoteID.placeholderString = lang.t("public.target")
+        remoteID.setAccessibilityLabel(lang.t("public.target"))
+        connectButton.configure(title: lang.t("devices.connect"))
 
         let online = tsActive || dnActive || pubActive
         let ready = online && permissionsReady
