@@ -1,0 +1,3 @@
+{$TR_DOMAIN} {
+	reverse_proxy tailremote-server:8080
+}

@@ -149,6 +149,13 @@ enum UITestHarness {
         }
         win.layoutIfNeeded()
         check(!vc.permissionsBanner.view.isHidden && vc.shareCard.isHidden, "smoke-perms")
+        check(!vc.titlebarTabsContainer.isHidden, "smoke-tabs-visible-without-perms")
+        check(vc.publicTabBtn.control.accessibilityPerformPress(), "smoke-tab-public-no-perms")
+        win.layoutIfNeeded()
+        check(model.shareTab == .publicServer && !vc.shareCard.isHidden && !vc.publicCard.view.isHidden, "smoke-public-visible-without-perms")
+        check(vc.tailscaleTabBtn.control.accessibilityPerformPress(), "smoke-tab-ts-restore")
+        win.layoutIfNeeded()
+        check(vc.shareCard.isHidden, "smoke-perms-restored")
 
         model.performBatch {
             model.screenRecording = true

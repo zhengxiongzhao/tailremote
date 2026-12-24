@@ -636,3 +636,182 @@ final class DirectShareCard: NSObject {
         portPopover?.close()
     }
 }
+
+// MARK: - Public Server Share Card
+
+@MainActor
+final class PublicShareCard: NSObject {
+    let view = NSView()
+    var onSave: ((PublicServerConfig) -> Void)?
+    var onCopyInfo: (() -> Void)?
+
+    private let iconBadge = IconBadge(
+        size: 40,
+        cornerRadius: 11,
+        symbol: "globe",
+        symbolSize: 18,
+        symbolWeight: .medium,
+        tone: .muted
+    )
+    private let titleLabel = HubTheme.makeLabel("", size: 15, weight: .semibold)
+    private let subtitleLabel = HubTheme.makeLabel("", size: 12.5, color: .secondaryLabelColor)
+    private let enableSwitch = NSSwitch()
+
+    private let serverURLLabel = HubTheme.makeLabel("", size: 12, weight: .medium, color: .secondaryLabelColor)
+    private let serverURLField = NSTextField()
+    private let serverKeyLabel = HubTheme.makeLabel("", size: 12, weight: .medium, color: .secondaryLabelColor)
+    private let serverKeyField = NSTextField()
+    private let passwordLabel = HubTheme.makeLabel("", size: 12, weight: .medium, color: .secondaryLabelColor)
+    private let passwordField = NSTextField()
+    private let insecureTLSCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    private let identityLabel = HubTheme.makeLabel("", size: 12, weight: .medium, monospaced: true, color: .labelColor, singleLine: false)
+    private let saveButton = ModernButton(variant: .primary, compact: false)
+    private let copyButton = ModernButton(variant: .secondary, compact: false)
+
+    private var lastSyncedConfig: PublicServerConfig?
+
+    override init() {
+        super.init()
+        view.translatesAutoresizingMaskIntoConstraints = false
+
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let headerTextStack = HubTheme.makeStack([titleLabel, subtitleLabel], orientation: .vertical, alignment: .leading, spacing: 2)
+
+        enableSwitch.controlSize = .small
+        enableSwitch.translatesAutoresizingMaskIntoConstraints = false
+        enableSwitch.target = self
+        enableSwitch.action = #selector(switchToggled(_:))
+
+        let topRow = HubTheme.makeStack([iconBadge.view, headerTextStack, HubTheme.makeSpacer(minWidth: 8), enableSwitch], orientation: .horizontal, alignment: .centerY, spacing: 12)
+
+        let rows = [
+            makeFieldRow(label: serverURLLabel, field: serverURLField, monospaced: true),
+            makeFieldRow(label: serverKeyLabel, field: serverKeyField, monospaced: true),
+            makeFieldRow(label: passwordLabel, field: passwordField, monospaced: true)
+        ]
+
+        insecureTLSCheckbox.translatesAutoresizingMaskIntoConstraints = false
+        insecureTLSCheckbox.font = NSFont.systemFont(ofSize: 12)
+
+        identityLabel.isSelectable = true
+        identityLabel.isHidden = true
+
+        saveButton.onClick = { [weak self] in self?.submit(enabled: true) }
+        copyButton.onClick = { [weak self] in self?.onCopyInfo?() }
+        let buttonRow = HubTheme.makeStack([saveButton, copyButton, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY, spacing: 8)
+
+        let formStack = HubTheme.makeStack(
+            [HubTheme.makeDivider(alpha: 0.45)] + rows + [insecureTLSCheckbox, identityLabel, buttonRow],
+            orientation: .vertical,
+            alignment: .width,
+            spacing: 10
+        )
+
+        let rootStack = HubTheme.makeStack([topRow, formStack], orientation: .vertical, alignment: .width, spacing: 12)
+        view.addSubview(rootStack)
+        rootStack.pinEdges(to: view)
+    }
+
+    private func makeFieldRow(label: NSTextField, field: NSTextField, monospaced: Bool) -> NSView {
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.widthAnchor.constraint(equalToConstant: 82).isActive = true
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.bezelStyle = .roundedBezel
+        field.font = monospaced
+            ? NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+            : NSFont.systemFont(ofSize: 12, weight: .regular)
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.target = self
+        field.action = #selector(fieldSubmitted(_:))
+        (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        return HubTheme.makeStack([label, field], orientation: .horizontal, alignment: .centerY, spacing: 8)
+    }
+
+    func update(state: HubState, lang: AppLanguage) {
+        let pub = state.publicServer
+        titleLabel.stringValue = lang.t("public.title")
+        serverURLLabel.stringValue = lang.t("public.serverURL")
+        serverURLField.placeholderString = lang.t("public.serverURLPlaceholder")
+        serverKeyLabel.stringValue = lang.t("public.serverKey")
+        serverKeyField.placeholderString = lang.t("public.serverKeyPlaceholder")
+        passwordLabel.stringValue = lang.t("public.password")
+        passwordField.placeholderString = lang.t("public.passwordPlaceholder")
+        insecureTLSCheckbox.title = lang.t("public.insecureTLS")
+        saveButton.configure(title: lang.t("public.saveConnect"))
+        copyButton.configure(
+            title: lang.t(pub.copied ? "public.copied" : "public.copyInfo"),
+            leadingSymbol: pub.copied ? "checkmark" : "doc.on.doc"
+        )
+
+        if lastSyncedConfig != pub.config {
+            lastSyncedConfig = pub.config
+            serverURLField.stringValue = pub.config.serverURL
+            serverKeyField.stringValue = pub.config.serverKey
+            passwordField.stringValue = pub.config.password
+            insecureTLSCheckbox.state = pub.config.insecureTLS ? .on : .off
+        }
+
+        enableSwitch.state = pub.config.enabled ? .on : .off
+
+        switch pub.status {
+        case .online:
+            iconBadge.configure(symbol: "globe", tone: .accent)
+            let idText = pub.deviceID.isEmpty ? "—" : pub.deviceID
+            subtitleLabel.stringValue = lang.t("public.online", ["id": idText])
+            subtitleLabel.textColor = .secondaryLabelColor
+        case .connecting:
+            iconBadge.configure(symbol: "globe", tone: .accent)
+            subtitleLabel.stringValue = lang.t("public.connecting")
+            subtitleLabel.textColor = .secondaryLabelColor
+        case .error(let msg):
+            iconBadge.configure(symbol: "globe", tone: .muted)
+            subtitleLabel.stringValue = msg
+            subtitleLabel.textColor = .systemOrange
+        case .stopped:
+            iconBadge.configure(symbol: "globe", tone: .muted)
+            subtitleLabel.stringValue = lang.t("public.inactive")
+            subtitleLabel.textColor = .secondaryLabelColor
+        }
+
+        var infoParts: [String] = []
+        if !pub.deviceID.isEmpty {
+            infoParts.append("\(lang.t("public.deviceID")): \(pub.deviceID)")
+        }
+        if !pub.effectivePassword.isEmpty {
+            infoParts.append("\(lang.t("public.effectivePassword")): \(pub.effectivePassword)")
+        }
+        if infoParts.isEmpty {
+            identityLabel.isHidden = true
+        } else {
+            identityLabel.stringValue = infoParts.joined(separator: "   ")
+            identityLabel.isHidden = false
+        }
+        copyButton.isEnabled = !pub.config.serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pub.deviceID.isEmpty
+    }
+
+    private func currentDraftConfig(enabled: Bool) -> PublicServerConfig {
+        PublicServerConfig(
+            enabled: enabled,
+            serverURL: serverURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            serverKey: serverKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: passwordField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            insecureTLS: insecureTLSCheckbox.state == .on
+        )
+    }
+
+    private func submit(enabled: Bool) {
+        let cfg = currentDraftConfig(enabled: enabled)
+        lastSyncedConfig = cfg
+        onSave?(cfg)
+    }
+
+    @objc private func switchToggled(_ sender: NSSwitch) {
+        submit(enabled: sender.state == .on)
+    }
+
+    @objc private func fieldSubmitted(_ sender: Any?) {
+        submit(enabled: true)
+    }
+}

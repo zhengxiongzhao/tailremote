@@ -1,5 +1,6 @@
 post_install() {
     printf '==> Enable the user service with: systemctl --user enable --now tailremote-host.service\n'
+    printf '==> For public server mode (no Tailscale), set TR_SERVER in ~/.config/tailremote/public.env and run: systemctl --user enable --now tailremote-public.service\n'
     printf '==> If a host firewall is active, allow TailRemote traffic: tcp:7443 + ephemeral WebRTC UDP on tailscale0 (or Direct-mode TCP + WebRTC UDP).\n'
 }
 

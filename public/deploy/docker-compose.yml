@@ -1,0 +1,32 @@
+services:
+  tailremote-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      TR_PUBLIC_IP: ${TR_PUBLIC_IP:?set TR_PUBLIC_IP to your VPS public IP}
+      TR_SERVER_KEY: ${TR_SERVER_KEY:-}
+      TR_ADMIN_KEY: ${TR_ADMIN_KEY:-}
+    ports:
+      - "40000-40199:40000-40199/udp"
+    command:
+      - "-udp-min=40000"
+      - "-udp-max=40199"
+    volumes:
+      - ./data:/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - tailremote-server
+    environment:
+      TR_DOMAIN: ${TR_DOMAIN:?set TR_DOMAIN to your domain}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy_data:/data
+      - ./caddy_config:/config

@@ -22,12 +22,13 @@ build_flags=(
 )
 if [[ "$configuration" == "release" ]]; then
     export TAILRTC_DTLS_SERVER_ONLY=1
-    build_flags+=(-Xswiftc -DTAILREMOTE_RELEASE_APP -Xswiftc -Osize -Xswiftc -whole-module-optimization -Xswiftc -Xfrontend -Xswiftc -enable-single-module-llvm-emission -Xswiftc -Xfrontend -Xswiftc -disable-reflection-metadata -Xswiftc -Xfrontend -Xswiftc -disable-async-frame-push-pop-metadata -Xswiftc -enforce-exclusivity=unchecked -Xcc -Oz -Xcc -flto=thin -Xcc -ffunction-sections -Xcc -fdata-sections -Xcc -fno-unwind-tables -Xcc -fno-asynchronous-unwind-tables -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xlinker -no_exported_symbols -Xlinker -no_function_starts -Xlinker -no_compact_unwind -Xlinker -merge_zero_fill_sections)
+    build_flags+=(-Xswiftc -DTAILREMOTE_RELEASE_APP -Xswiftc -Osize -Xswiftc -whole-module-optimization -Xswiftc -Xfrontend -Xswiftc -enable-single-module-llvm-emission -Xswiftc -Xfrontend -Xswiftc -disable-reflection-metadata -Xswiftc -enforce-exclusivity=unchecked -Xcc -Oz -Xcc -flto=thin -Xcc -ffunction-sections -Xcc -fdata-sections -Xcc -fno-unwind-tables -Xcc -fno-asynchronous-unwind-tables -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xlinker -no_exported_symbols -Xlinker -no_function_starts -Xlinker -no_compact_unwind -Xlinker -merge_zero_fill_sections)
     if [[ "$ui_test" == "1" ]]; then
         build_flags+=(-Xswiftc -DTAILREMOTE_UI_TEST)
     fi
     swift_frontend_help="$(swiftc -frontend -help-hidden 2>/dev/null || true)"
     for flag in \
+        -disable-async-frame-push-pop-metadata \
         -internalize-at-link \
         -disable-concrete-type-metadata-mangled-name-accessors \
         -disable-reflection-names \
@@ -80,6 +81,11 @@ cp Packaging/TailRemote.icns "$app/Contents/Resources/"
 cp Packaging/com.reddawn.tailremote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
 cp "$products/TailRemote" "$app/Contents/MacOS/"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
+if [[ -d ../public ]] && command -v go >/dev/null 2>&1; then
+    go_arch=$arch
+    [[ "$go_arch" == "x86_64" ]] && go_arch=amd64
+    (cd ../public && GOARCH="$go_arch" go build -o "$app/Contents/MacOS/tailremote-agent" ./cmd/tailremote-agent)
+fi
 
 if [[ "$configuration" == "release" ]]; then
     # Served dynamically (180x180 PNG cached from TailRemote.icns) by Server.swift.
@@ -117,6 +123,9 @@ elif [[ "$identity" == "Developer ID Application:"* ]]; then
     sign_flags+=(--options runtime --timestamp=none)
 else
     sign_flags+=(--timestamp=none)
+fi
+if [[ -f "$app/Contents/MacOS/tailremote-agent" ]]; then
+    codesign "${sign_flags[@]}" "$app/Contents/MacOS/tailremote-agent"
 fi
 codesign "${sign_flags[@]}" "$app"
 codesign --verify --deep --strict "$app"

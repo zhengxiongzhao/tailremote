@@ -18,10 +18,64 @@ extension AppLanguage {
                     table[key] = value
                 }
             }
+            if let extra = extraLocalizedStrings[code] {
+                for (key, value) in extra {
+                    table[key] = value
+                }
+            }
             result[code] = table
         }
         return result
     }()
+
+    private static let extraLocalizedStrings: [String: [String: String]] = [
+        "en": [
+            "menu.publicServer": "Public Server…",
+            "public.tab": "Public",
+            "public.title": "Public Server",
+            "public.online": "Online · ID {id}",
+            "public.connecting": "Connecting to public server…",
+            "public.inactive": "Connect via your own public relay server",
+            "public.serverURL": "Server URL",
+            "public.serverURLPlaceholder": "https://remote.example.com",
+            "public.serverKey": "Server Key",
+            "public.serverKeyPlaceholder": "Optional (TR_SERVER_KEY)",
+            "public.password": "Password",
+            "public.passwordPlaceholder": "Auto-generated if empty",
+            "public.insecureTLS": "Skip TLS certificate verification (IP / self-signed)",
+            "public.deviceID": "Device ID",
+            "public.effectivePassword": "Password",
+            "public.saveConnect": "Save & Connect",
+            "public.save": "Save",
+            "public.copyInfo": "Copy Info",
+            "public.copied": "Copied",
+            "public.invalidURL": "Enter a valid http:// or https:// server URL.",
+            "public.agentMissing": "tailremote-agent binary not found."
+        ],
+        "zh-Hans": [
+            "menu.publicServer": "公网服务器…",
+            "public.tab": "公网",
+            "public.title": "公网服务器",
+            "public.online": "已上线 · 设备 ID {id}",
+            "public.connecting": "正在连接公网服务器…",
+            "public.inactive": "通过自建公网中继服务器远程访问",
+            "public.serverURL": "服务器地址",
+            "public.serverURLPlaceholder": "https://remote.example.com",
+            "public.serverKey": "服务端密钥",
+            "public.serverKeyPlaceholder": "可选（TR_SERVER_KEY）",
+            "public.password": "访问密码",
+            "public.passwordPlaceholder": "留空则使用自动生成的密码",
+            "public.insecureTLS": "跳过 TLS 证书校验（用于 IP 或自签名证书）",
+            "public.deviceID": "设备 ID",
+            "public.effectivePassword": "当前密码",
+            "public.saveConnect": "保存并连接",
+            "public.save": "保存",
+            "public.copyInfo": "复制连接信息",
+            "public.copied": "已复制",
+            "public.invalidURL": "请输入有效的 http:// 或 https:// 服务器地址。",
+            "public.agentMissing": "未找到 tailremote-agent 可执行文件。"
+        ]
+    ]
 
     // English-only technical/backend errors (AppLanguage.t falls back to "en" automatically).
     private static let englishOnlyStrings: [String: String] = [

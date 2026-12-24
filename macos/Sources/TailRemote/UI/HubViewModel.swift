@@ -1,6 +1,14 @@
 import AppKit
 import ServiceManagement
 
+struct PublicServerState: Equatable {
+    var config = PublicServerConfig()
+    var status: PublicServerStatus = .stopped
+    var deviceID: String = ""
+    var effectivePassword: String = ""
+    var copied: Bool = false
+}
+
 struct HubState: Equatable {
     enum AICopyTarget: Equatable {
         case tailscale, direct, discovery
@@ -36,6 +44,7 @@ struct HubState: Equatable {
     let aiCopiedTarget: AICopyTarget?
     let updaterState: AppUpdater.State
     let appVersion: String
+    var publicServer = PublicServerState()
 
     static func activeDirectIP(
         enabled: Bool,
@@ -88,7 +97,7 @@ final class HubViewModel {
             _ context: String,
             _ rawError: String,
             _ status: String
-        ) -> Void = NonModalAlert.presentError
+        ) -> Void = { NonModalAlert.presentError(tag: $0, title: $1, summary: $2, context: $3, rawError: $4, status: $5) }
     }
     var serviceHooks = ServiceHooks()
 
@@ -176,14 +185,41 @@ final class HubViewModel {
     var directCopied = false {
         didSet { if directCopied != oldValue { notifyChange() } }
     }
-    var shareTab: ShareTab = (UserDefaults.standard.string(forKey: "ShareTab") == "direct" ? .direct : .tailscale) {
+    var publicConfig = PublicServerConfig() {
+        didSet { if publicConfig != oldValue { notifyChange() } }
+    }
+    var publicStatus: PublicServerStatus = .stopped {
+        didSet { if publicStatus != oldValue { notifyChange() } }
+    }
+    var publicDeviceID = "" {
+        didSet { if publicDeviceID != oldValue { notifyChange() } }
+    }
+    var publicEffectivePassword = "" {
+        didSet { if publicEffectivePassword != oldValue { notifyChange() } }
+    }
+    var publicCopied = false {
+        didSet { if publicCopied != oldValue { notifyChange() } }
+    }
+    var shareTab: ShareTab = {
+        switch UserDefaults.standard.string(forKey: "ShareTab") {
+        case "direct": return .direct
+        case "public": return .publicServer
+        default: return .tailscale
+        }
+    }() {
         didSet {
+            let raw: String
+            switch shareTab {
+            case .tailscale: raw = "tailscale"
+            case .direct: raw = "direct"
+            case .publicServer: raw = "public"
+            }
             #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
             if !UITestHarness.isEnabled(CommandLine.arguments) {
-                UserDefaults.standard.set(shareTab == .direct ? "direct" : "tailscale", forKey: "ShareTab")
+                UserDefaults.standard.set(raw, forKey: "ShareTab")
             }
             #else
-            UserDefaults.standard.set(shareTab == .direct ? "direct" : "tailscale", forKey: "ShareTab")
+            UserDefaults.standard.set(raw, forKey: "ShareTab")
             #endif
             if shareTab != oldValue { notifyChange() }
         }
@@ -193,11 +229,12 @@ final class HubViewModel {
     private var desiredDirectEnabled: Bool?
     private var copyResetWork: DispatchWorkItem?
     private var directCopyResetWork: DispatchWorkItem?
+    private var publicCopyResetWork: DispatchWorkItem?
     private var peerCopyResetWork: DispatchWorkItem?
     private var aiCopyResetWork: DispatchWorkItem?
 
     enum ShareTab: Equatable {
-        case tailscale, direct
+        case tailscale, direct, publicServer
     }
 
     var directShareURL: String? {
@@ -234,6 +271,7 @@ final class HubViewModel {
     deinit {
         copyResetWork?.cancel()
         directCopyResetWork?.cancel()
+        publicCopyResetWork?.cancel()
         peerCopyResetWork?.cancel()
         aiCopyResetWork?.cancel()
         for work in wakeFeedbackWork.values {
@@ -273,7 +311,14 @@ final class HubViewModel {
             shareTab: shareTab,
             aiCopiedTarget: aiCopiedTarget,
             updaterState: updater.state,
-            appVersion: updater.currentVersion
+            appVersion: updater.currentVersion,
+            publicServer: PublicServerState(
+                config: publicConfig,
+                status: publicStatus,
+                deviceID: publicDeviceID,
+                effectivePassword: publicEffectivePassword,
+                copied: publicCopied
+            )
         )
     }
 
@@ -322,6 +367,10 @@ final class HubViewModel {
             if !ifaces.contains(where: { $0.address == selectedDirectAddress }) {
                 selectedDirectAddress = ifaces.first?.address ?? ""
             }
+            publicConfig = host.publicConfig
+            publicStatus = host.publicManager.status
+            publicDeviceID = host.publicManager.deviceID
+            publicEffectivePassword = host.publicManager.effectivePassword
         }
     }
 
@@ -510,6 +559,29 @@ final class HubViewModel {
             self?.directCopied = false
         }
         directCopyResetWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
+    }
+
+    func savePublicServer(_ config: PublicServerConfig) {
+        host.updatePublicServer(config)
+        refreshLocal()
+    }
+
+    func copyPublicInfo() {
+        let url = publicConfig.serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines: [String] = []
+        if !url.isEmpty { lines.append(url) }
+        if !publicDeviceID.isEmpty { lines.append("ID: \(publicDeviceID)") }
+        if !publicEffectivePassword.isEmpty { lines.append("Password: \(publicEffectivePassword)") }
+        guard !lines.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        publicCopied = true
+        publicCopyResetWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.publicCopied = false
+        }
+        publicCopyResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: work)
     }
 

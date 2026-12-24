@@ -32,6 +32,9 @@ final class HostController {
     private var directListening = false
     var directError: String?
     var onDirectConfigChanged: ((DirectNetworkConfig, @escaping @MainActor (Error?) -> Void) -> Void)?
+    var publicConfig: PublicServerConfig = SettingsStore.loadPublicServer()
+    let publicManager = PublicServerManager()
+    var publicLocalPort: UInt16 = TSAccess.localPort
     private var directUpdating = false
     private var directWaiters: [@MainActor () -> Void] = []
     var restoreTask: Task<Void, Never>?
@@ -328,5 +331,22 @@ final class HostController {
                 let rhs = ($1["name"] as? String) ?? ""
                 return lhs.localizedStandardCompare(rhs) == .orderedAscending
             }
+    }
+
+    func startPublicServerIfEnabled(localPort: UInt16 = TSAccess.localPort) {
+        publicLocalPort = localPort
+        if publicConfig.enabled {
+            publicManager.apply(config: publicConfig, localPort: localPort)
+        }
+    }
+
+    func updatePublicServer(_ config: PublicServerConfig) {
+        publicConfig = config
+        try? SettingsStore.savePublicServer(config)
+        publicManager.apply(config: config, localPort: publicLocalPort)
+    }
+
+    func stopPublicServer() {
+        publicManager.stop()
     }
 }

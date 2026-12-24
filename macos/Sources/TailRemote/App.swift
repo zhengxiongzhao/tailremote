@@ -147,6 +147,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+        host.publicManager.onChange = { [weak self] in
+            self?.mainWindow?.model.refreshLocal()
+        }
         Task {
             do { try await server.run() }
             catch {
@@ -186,6 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         }
                     }
                 }
+                self.host.startPublicServerIfEnabled(localPort: TSAccess.localPort)
                 Task { [weak self] in
                     guard let self else { return }
                     do { try await self.host.displays.restoreVirtual() }
@@ -252,6 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !uiTestMode, let server {
             LocalKeyStore.remove(at: LocalKeyStore.defaultURL, matching: server.localKey)
         }
+        host.stopPublicServer()
         tailnetRecovery.stop()
         menuDiscoveryGen &+= 1
         pathMonitor?.cancel()
@@ -364,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: AppLanguage.t("menu.publicServer"), action: #selector(openPublicServerSettings), keyEquivalent: "").target = self
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
@@ -659,6 +665,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func openMainWindow() {
         showMainWindow(refreshPeers: true)
+    }
+
+    @objc private func openPublicServerSettings() {
+        showMainWindow(refreshPeers: false)
+        mainWindow?.model.shareTab = .publicServer
     }
 
     func showMainWindow(refreshPeers: Bool) {

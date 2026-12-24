@@ -310,6 +310,13 @@ struct ShareTabButton {
         dot.style = active ? .fill(.systemGreen) : .fill(.secondaryLabelColor, alpha: 0.35)
         control.refreshAppearance()
     }
+
+    func setTitle(_ title: String) {
+        if label.stringValue != title {
+            label.stringValue = title
+            control.customAccessibilityLabel = title
+        }
+    }
 }
 
 @MainActor

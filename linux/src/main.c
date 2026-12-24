@@ -67,6 +67,7 @@ static void print_help(void) {
         "  tailremote                  Open the native Wayland Hub UI (or 'up' when headless)\n"
         "  tailremote panel [options]  Open the native Wayland / Omarchy Hub UI\n"
         "  tailremote up [options]     Start the TailRemote host server\n"
+        "  tailremote public [options] Connect to a TailRemote public server (tailremote-agent)\n"
         "  tailremote status           Show Tailscale, display, encoder, and Omarchy status\n"
         "  tailremote --version, -v    Print version\n"
         "  tailremote --help, -h       Show this help\n\n"
@@ -320,6 +321,60 @@ static const char *detect_platform_tag(const tr_jv_t *status_root) {
     return "linux/wayland";
 }
 
+static bool read_public_device_id(char *out, size_t cap) {
+    if (!out || cap == 0) return false;
+    out[0] = '\0';
+    char dir[PATH_MAX];
+    if (!tr_settings_config_dir(dir, sizeof(dir))) return false;
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "%s/public.json", dir);
+    if (n <= 0 || (size_t)n >= sizeof(path)) return false;
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    char buf[2048];
+    size_t r = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[r] = '\0';
+    tr_jv_t *doc = tr_json_parse(buf, r);
+    const char *did = tr_jv_str(tr_jv_get(doc, "deviceId"), "");
+    bool ok = did[0] != '\0';
+    if (ok) snprintf(out, cap, "%s", did);
+    tr_json_free(doc);
+    return ok;
+}
+
+static int cmd_public(int argc, char **argv) {
+    if (argc > 0 && strcmp(argv[0], "status") == 0) {
+        char did[64];
+        if (read_public_device_id(did, sizeof(did))) {
+            printf("Public ID:  %s\n", did);
+            return 0;
+        }
+        printf("Public ID:  not configured\n");
+        return 1;
+    }
+    char **exec_argv = (char **)calloc((size_t)argc + 2, sizeof(char *));
+    if (!exec_argv) return 1;
+    exec_argv[0] = "tailremote-agent";
+    for (int i = 0; i < argc; ++i) {
+        exec_argv[i + 1] = argv[i];
+    }
+    execvp("tailremote-agent", exec_argv);
+    char self[PATH_MAX];
+    ssize_t slen = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (slen > 0) {
+        self[slen] = '\0';
+        char *slash = strrchr(self, '/');
+        if (slash) {
+            snprintf(slash + 1, sizeof(self) - (size_t)(slash + 1 - self), "tailremote-agent");
+            execv(self, exec_argv);
+        }
+    }
+    fprintf(stderr, "Failed to launch tailremote-agent: %s\n", strerror(errno));
+    free(exec_argv);
+    return 127;
+}
+
 static int cmd_status(int argc, char **argv) {
     uint16_t port = 7442;
     for (int i = 0; i < argc; ++i) {
@@ -358,6 +413,10 @@ static int cmd_status(int argc, char **argv) {
         printf("Direct:     enabled (port %lld)\n", (long long)direct_port);
     } else {
         printf("Direct:     disabled\n");
+    }
+    char public_id[64];
+    if (read_public_device_id(public_id, sizeof(public_id))) {
+        printf("Public ID:  %s\n", public_id);
     }
 
     const tr_jv_t *displays = tr_jv_get(root, "displays");
@@ -678,6 +737,9 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[1], "up") == 0) {
         return cmd_up(argc - 2, argv + 2);
+    }
+    if (strcmp(argv[1], "public") == 0) {
+        return cmd_public(argc - 2, argv + 2);
     }
     fprintf(stderr, "Unknown command: %s\n\n", argv[1]);
     print_help();
