@@ -73,6 +73,9 @@ bool tr_public_viewer_password(const char *server, const char *id, char *out, si
 bool tr_public_viewer_connected(const char *server, const char *id, const char *new_password);
 bool tr_public_viewer_remove(const char *server, const char *id);
 
+bool tr_settings_is_valid_device_id(const char *s);
+bool tr_settings_load_or_create_device_id(char *out, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

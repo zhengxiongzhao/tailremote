@@ -178,6 +178,7 @@ enum UITestHarness {
         ctrl.show(refreshPeers: false)
         pump(0.05)
         check(win.firstResponder !== vc.hostPasswordField.currentEditor(), "smoke-host-pw-not-focused-on-show")
+        let originalOnChange = model.onChange
         let freshCtrl = MainWindowController(model: model)
         freshCtrl.show(refreshPeers: false)
         pump(0.05)
@@ -186,6 +187,7 @@ enum UITestHarness {
             check(freshWin.firstResponder !== freshVC.hostPasswordField.currentEditor(), "smoke-host-pw-not-focused-on-fresh-show")
             check(freshVC.hostCopyButton.accessibilityLabel() == AppLanguage.shared.t("public.copyInfo"), "smoke-host-btn-copy-fresh")
             freshWin.close()
+            model.onChange = originalOnChange
         } else {
             fail("smoke-fresh-ctrl")
         }
@@ -249,6 +251,7 @@ enum UITestHarness {
             check(url.path == "/_login" && id == "123456789" && password == "test-only", "smoke-credentials")
             return ticket
         }
+        vc.remoteID.stringValue = "123456789"
         vc.accessPassword.stringValue = "test-only"
         check(vc.connectButton.accessibilityPerformPress(), "smoke-save-login")
         pumpUntil { opened == ticket && vc.connectButton.isEnabled }

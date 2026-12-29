@@ -15,7 +15,7 @@ int main(void) {
         },
     };
     tr_layout_t l;
-    tr_panel_compute_layout(TR_PANEL_MIN_W, TR_PANEL_MIN_H, &st, &l);
+    tr_panel_compute_layout(NULL, TR_PANEL_MIN_W, TR_PANEL_MIN_H, &st, &l);
     assert(l.public_host_card.y + l.public_host_card.h < l.public_connect_card.y);
     assert(l.public_connect_card.y + l.public_connect_card.h < l.peers_card.y);
     assert(l.peers_card.y + l.peers_card.h < l.share_card.y);
@@ -69,7 +69,17 @@ int main(void) {
     tr_hit_t h_row = tr_panel_hit_test(&l, &st, 0, row0.x + 70, row0.y + 12);
     assert(h_row.kind == TR_HIT_PUBLIC_PEER && h_row.peer_index == 0);
 
-    double scroll = tr_panel_max_scroll(&l, 0);
+    tr_hit_t hit;
+    tr_rect_t rect;
+    bool body;
+    int connects = 0, removes = 0;
+    for (int i = 0; tr_panel_focus_target(&l, &st, i, &hit, &rect, &body); ++i) {
+        if (hit.kind == TR_HIT_PUBLIC_PEER_CONNECT) ++connects;
+        if (hit.kind == TR_HIT_PUBLIC_PEER_REMOVE) ++removes;
+        assert(hit.kind != TR_HIT_DIRECT_TOGGLE);
+    }
+    assert(connects == 1 && removes == 2);
+    double scroll = tr_panel_max_content_scroll(&l);
     assert(scroll > 0);
     double x = l.public_save_btn.x + 10;
     double y = l.public_save_btn.y + 10 - scroll;
@@ -78,8 +88,8 @@ int main(void) {
     assert(tr_panel_hit_test(&l, &st, scroll, l.launch_login_hit.x + 8,
                              l.launch_login_hit.y + 8).kind == TR_HIT_LAUNCH_LOGIN);
     double narrow = l.public_remote_id_box.w;
-    tr_panel_compute_layout(820, 900, &st, &l);
-    assert(tr_panel_max_scroll(&l, 0) == 0);
+    tr_panel_compute_layout(NULL, 820, 900, &st, &l);
+    assert(tr_panel_max_content_scroll(&l) == 0);
     assert(l.public_remote_id_box.w == narrow + (820 - TR_PANEL_MIN_W) / 2.0);
     assert(l.public_access_box.w == l.public_remote_id_box.w);
     assert(l.public_host_id_box.w == l.public_remote_id_box.w);
@@ -87,7 +97,7 @@ int main(void) {
     assert(l.footer.y + l.footer.h == 900);
 
     st.public_remove_open = true;
-    tr_panel_compute_layout(TR_PANEL_DEFAULT_W, TR_PANEL_DEFAULT_H, &st, &l);
+    tr_panel_compute_layout(NULL, TR_PANEL_DEFAULT_W, TR_PANEL_DEFAULT_H, &st, &l);
     assert(tr_panel_hit_test(&l, &st, 0, l.public_remove_confirm_btn.x + 8,
                              l.public_remove_confirm_btn.y + 8).kind == TR_HIT_PUBLIC_REMOVE_CONFIRM);
     assert(tr_panel_hit_test(&l, &st, 0, l.public_remove_cancel_btn.x + 8,

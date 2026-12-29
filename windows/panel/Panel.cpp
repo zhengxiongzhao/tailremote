@@ -58,7 +58,7 @@ int width = 520, height = 434;
 std::optional<QrCode> qr;
 
 static std::vector<int> focusOrder() {
-    std::vector<int> order{TabTailscale, TabDirect, TabPublic, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole,
+    std::vector<int> order{TabTailscale, TabDirect, TabPublic, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole, TsGetTailscale,
                            TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) order.push_back(id);
     order.insert(order.end(), {FooterVersion, RemoteUnlock, Login});
@@ -139,6 +139,7 @@ static int hitPubPeerRect(const std::vector<RECT> &rects, POINT pt) {
 
 static LRESULT onCreate(HWND w) {
     window = w;
+    SetPropW(w, L"TailRemote.ApiPort", reinterpret_cast<HANDLE>(static_cast<uintptr_t>(panel::apiPort())));
     dpi = GetDpiForWindow(w);
     ensureD2D();
     colors();
@@ -331,7 +332,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         if (LOWORD(b) == HTCLIENT) {
             POINT pt{};
             if (GetCursorPos(&pt) && ScreenToClient(w, &pt) &&
-                (hitPeerRelay(pt) >= 0 || hitPeerName(pt) >= 0)) {
+                (hitPeerRelay(pt) >= 0 || hitPeerName(pt) >= 0 || hitControl(pt) == TsGetTailscale)) {
                 SetCursor(LoadCursorW(nullptr, IDC_HAND));
                 return TRUE;
             }
@@ -354,6 +355,9 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         InvalidateRect(w, nullptr, FALSE);
         return 0;
     case WM_SETFOCUS:
+        startUpdateCheck(false);
+        InvalidateRect(w, nullptr, FALSE);
+        return 0;
     case WM_KILLFOCUS:
         InvalidateRect(w, nullptr, FALSE);
         return 0;
@@ -387,14 +391,14 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
             colors();
             fonts();
             layout();
+            startCardAnimation();
             RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE);
         }
         break;
     case WM_SIZE:
         if (a != SIZE_MINIMIZED && LOWORD(b) > 0 && HIWORD(b) > 0) {
-            if (theme.hwndRT && FAILED(theme.hwndRT->Resize(D2D1::SizeU(LOWORD(b), HIWORD(b)))))
-                discardPanelTarget();
             layout();
+            startCardAnimation();
             if (IsWindowVisible(w))
                 RedrawWindow(w, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
         }
@@ -512,6 +516,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     case WM_TIMER:
         return handlePanelTimer(w, a);
     case WM_DESTROY:
+        RemovePropW(w, L"TailRemote.ApiPort");
         for (UINT_PTR tid : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 11u, 12u, 13u, 14u, 15u})
             KillTimer(w, tid);
         if (pubEditFont) { DeleteObject(pubEditFont); pubEditFont = nullptr; }

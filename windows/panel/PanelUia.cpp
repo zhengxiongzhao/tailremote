@@ -6,7 +6,7 @@ namespace panel_ui {
 namespace {
 
 std::vector<int> visibleInteractiveIds() {
-    std::vector<int> ids{TabTailscale, TabDirect, TabPublic, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole,
+    std::vector<int> ids{TabTailscale, TabDirect, TabPublic, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole, TsGetTailscale,
                          TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn,
                          PubHostActionBtn, PubConnectBtn, PubPasteBtn, PubRefreshBtn, PubToggle, PubInsecureTls,
                          PubSaveBtn, PubRemoveConfirmBtn, PubRemoveCancelBtn};
@@ -36,6 +36,7 @@ std::wstring automationIdFor(int id) {
     case TabPublic:     return L"TabPublic";
     case Copy:          return L"Copy";
     case TsOpenConsole: return L"TsOpenConsole";
+    case TsGetTailscale: return L"TsGetTailscale";
     case TsCopyAiBtn:   return L"TsCopyAiBtn";
     case DirCopyAiBtn:  return L"DirCopyAiBtn";
     case DirToggle:     return L"DirToggle";
@@ -80,6 +81,7 @@ std::wstring nameFor(int id) {
 
 long controlTypeFor(int id) {
     if (id == TabTailscale || id == TabDirect || id == TabPublic) return UIA_TabItemControlTypeId;
+    if (id == TsGetTailscale) return UIA_HyperlinkControlTypeId;
     if (isToggleId(id)) return UIA_CheckBoxControlTypeId;
     return UIA_ButtonControlTypeId;
 }
