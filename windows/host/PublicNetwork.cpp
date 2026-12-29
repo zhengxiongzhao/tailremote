@@ -267,14 +267,14 @@ std::vector<PublicPeer> loadPublicViewerPeers(std::string_view serverUrl, const 
     tv::FlatMap<std::string, bool> seen;
 
     auto attachPw = [&](PublicPeer& p) {
-        if (auto* pw = passwords.find(p.id); pw && !pw->empty()) {
+        if (passwords.contains(p.id) && !passwords[p.id].empty()) {
             p.hasSavedPassword = true;
-            p.savedPassword = *pw;
+            p.savedPassword = passwords[p.id];
         }
     };
 
     for (const auto& rp : remotePeers) {
-        if (rp.id.empty() || removed.find(rp.id) != nullptr) continue;
+        if (rp.id.empty() || removed.contains(rp.id)) continue;
         PublicPeer p = rp;
         attachPw(p);
         seen[p.id] = true;
@@ -282,7 +282,7 @@ std::vector<PublicPeer> loadPublicViewerPeers(std::string_view serverUrl, const 
     }
 
     for (const auto& id : recentIds) {
-        if (seen.find(id) != nullptr || removed.find(id) != nullptr) continue;
+        if (seen.contains(id) || removed.contains(id)) continue;
         PublicPeer p;
         p.id = id;
         p.name = id;
