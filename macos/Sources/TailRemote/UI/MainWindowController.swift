@@ -79,6 +79,7 @@ final class MainWindowController: NSObject {
                 self?.fitWindowHeight(to: desiredHeight)
             }
             let win = HubWindow(contentViewController: controller)
+            win.initialFirstResponder = controller.rootView
             win.title = "TailRemote"
             win.titleVisibility = .hidden
             win.titlebarAppearsTransparent = true
@@ -110,6 +111,11 @@ final class MainWindowController: NSObject {
         suppressNextBecomeKeyRefresh = !shouldRefresh && !(window?.isKeyWindow ?? false)
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
+        if let win = window,
+           let vc = win.contentViewController as? HubViewController,
+           win.firstResponder === vc.hostPasswordField.currentEditor() {
+            win.makeFirstResponder(nil)
+        }
         window?.repositionTrafficLights()
         NSApp.activate(ignoringOtherApps: true)
         if !uiTestMode { startPolling() }

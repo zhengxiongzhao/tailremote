@@ -70,3 +70,30 @@ func TestViewerHandoff(t *testing.T) {
 		t.Fatal("stale device")
 	}
 }
+
+func TestClientIPAndSeparateRateLimitBuckets(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/_login", nil)
+	r.RemoteAddr = "127.0.0.1:43210"
+	r.Header.Set("X-Real-IP", "203.0.113.9")
+	if got := clientIP(r); got != "203.0.113.9" {
+		t.Fatalf("loopback proxy clientIP = %q, want 203.0.113.9", got)
+	}
+
+	rExt := httptest.NewRequest(http.MethodPost, "/_login", nil)
+	rExt.RemoteAddr = "198.51.100.2:43210"
+	rExt.Header.Set("X-Real-IP", "203.0.113.9")
+	if got := clientIP(rExt); got != "198.51.100.2" {
+		t.Fatalf("external clientIP = %q, want 198.51.100.2", got)
+	}
+
+	s := &Server{fails: map[string]*failCount{}}
+	for i := 0; i < maxFails; i++ {
+		s.fail("login", r)
+	}
+	if !s.limited("login", r) {
+		t.Fatal("expected login bucket to be limited")
+	}
+	if s.limited("reg", r) {
+		t.Fatal("login failures must not rate-limit registration bucket")
+	}
+}

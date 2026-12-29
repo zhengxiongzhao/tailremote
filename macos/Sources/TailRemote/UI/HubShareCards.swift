@@ -660,10 +660,8 @@ final class PublicShareCard: NSObject {
     let serverURLField = NSTextField()
     private let serverKeyLabel = HubTheme.makeLabel("", size: 12, weight: .medium, color: .secondaryLabelColor)
     private let serverKeyField = NSSecureTextField()
-    private let passwordLabel = HubTheme.makeLabel("", size: 12, weight: .medium, color: .secondaryLabelColor)
-    private let passwordField = NSSecureTextField()
     private let insecureTLSCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
-    private let saveButton = ModernButton(variant: .primary, compact: false)
+    let saveButton = ModernButton(variant: .primary, compact: false)
 
     private var lastSyncedConfig: PublicServerConfig?
 
@@ -683,15 +681,23 @@ final class PublicShareCard: NSObject {
 
         let rows = [
             makeFieldRow(label: serverURLLabel, field: serverURLField, monospaced: true),
-            makeFieldRow(label: serverKeyLabel, field: serverKeyField, monospaced: true),
-            makeFieldRow(label: passwordLabel, field: passwordField, monospaced: true)
+            makeFieldRow(label: serverKeyLabel, field: serverKeyField, monospaced: true)
         ]
 
         insecureTLSCheckbox.translatesAutoresizingMaskIntoConstraints = false
         insecureTLSCheckbox.font = NSFont.systemFont(ofSize: 12)
 
         saveButton.onClick = { [weak self] in self?.submit(enabled: true) }
-        let buttonRow = HubTheme.makeStack([saveButton, HubTheme.makeSpacer(priority: .init(1))], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        let buttonRow = NSView()
+        buttonRow.translatesAutoresizingMaskIntoConstraints = false
+        buttonRow.addSubview(saveButton)
+        NSLayoutConstraint.activate([
+            saveButton.centerXAnchor.constraint(equalTo: buttonRow.centerXAnchor),
+            saveButton.topAnchor.constraint(equalTo: buttonRow.topAnchor),
+            saveButton.bottomAnchor.constraint(equalTo: buttonRow.bottomAnchor),
+            saveButton.leadingAnchor.constraint(greaterThanOrEqualTo: buttonRow.leadingAnchor),
+            saveButton.trailingAnchor.constraint(lessThanOrEqualTo: buttonRow.trailingAnchor)
+        ])
 
         let formStack = HubTheme.makeStack(
             [HubTheme.makeDivider(alpha: 0.45)] + rows + [insecureTLSCheckbox, buttonRow],
@@ -729,8 +735,6 @@ final class PublicShareCard: NSObject {
         serverURLField.placeholderString = lang.t("public.serverURLPlaceholder")
         serverKeyLabel.stringValue = lang.t("public.serverKey")
         serverKeyField.placeholderString = lang.t("public.serverKeyPlaceholder")
-        passwordLabel.stringValue = lang.t("public.password")
-        passwordField.placeholderString = lang.t("public.passwordPlaceholder")
         insecureTLSCheckbox.title = lang.t("public.insecureTLS")
         saveButton.configure(title: lang.t("public.saveConnect"))
 
@@ -738,7 +742,6 @@ final class PublicShareCard: NSObject {
             lastSyncedConfig = pub.config
             serverURLField.stringValue = pub.config.serverURL
             serverKeyField.stringValue = pub.config.serverKey
-            passwordField.stringValue = pub.config.password
             insecureTLSCheckbox.state = pub.config.insecureTLS ? .on : .off
         }
 
@@ -770,7 +773,7 @@ final class PublicShareCard: NSObject {
             enabled: enabled,
             serverURL: serverURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
             serverKey: serverKeyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
-            password: passwordField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: lastSyncedConfig?.password ?? "",
             insecureTLS: insecureTLSCheckbox.state == .on
         )
     }

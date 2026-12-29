@@ -1,4 +1,5 @@
 #include "DirectNetwork.h"
+#include "PublicNetwork.h"
 #include "mdns/DirectMdns.h"
 #include "SettingsStore.h"
 #include "WinFs.h"
@@ -375,6 +376,18 @@ int main() {
         CHECK(explicitTrueWithTS.enabled);
         CHECK(explicitTrueWithTS.port == 8444);
         CHECK(explicitTrueWithTS.token == "B4M7N9");
+    }
+    {
+        CHECK(normalizePublicServerUrl("relay.example.com/") == "https://relay.example.com");
+        CHECK(isValidPublicServerUrl("https://relay.example.com"));
+        CHECK(!isValidPublicServerUrl("not a url"));
+
+        std::string id, pw, url;
+        CHECK(parsePublicDeviceInfo("https://relay.example.com\nID: 123456789\nPassword: DEMO123456", id, pw, url));
+        CHECK(id == "123456789" && pw == "DEMO123456" && url == "https://relay.example.com");
+        CHECK(parsePublicDeviceInfo("Server: https://r.example.com\nDevice ID: 123456789\nPassword: -", id, pw, url));
+        CHECK(id == "123456789" && pw.empty() && url == "https://r.example.com");
+        CHECK(!parsePublicDeviceInfo("hello world", id, pw, url));
     }
 
     std::puts("test_direct_network: ALL PASSED");

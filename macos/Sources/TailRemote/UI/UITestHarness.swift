@@ -174,7 +174,22 @@ enum UITestHarness {
         let actions = visibleActions(vc.peersCard)
         check(actions.count == 3, "smoke-public-connect-and-two-removals")
         check(actions[0].accessibilityPerformPress() && vc.remoteID.stringValue == "123456789", "smoke-public-select")
-        win.makeFirstResponder(nil)
+        check(win.firstResponder !== vc.hostPasswordField.currentEditor(), "smoke-host-pw-not-default-focused")
+        ctrl.show(refreshPeers: false)
+        pump(0.05)
+        check(win.firstResponder !== vc.hostPasswordField.currentEditor(), "smoke-host-pw-not-focused-on-show")
+        let freshCtrl = MainWindowController(model: model)
+        freshCtrl.show(refreshPeers: false)
+        pump(0.05)
+        if let freshWin = freshCtrl.window,
+           let freshVC = freshWin.contentViewController as? HubViewController {
+            check(freshWin.firstResponder !== freshVC.hostPasswordField.currentEditor(), "smoke-host-pw-not-focused-on-fresh-show")
+            check(freshVC.hostCopyButton.accessibilityLabel() == AppLanguage.shared.t("public.copyInfo"), "smoke-host-btn-copy-fresh")
+            freshWin.close()
+        } else {
+            fail("smoke-fresh-ctrl")
+        }
+        ctrl.show(refreshPeers: false)
         check(win.contentMaxSize.width >= 800 && win.contentMaxSize.height >= 800, "smoke-size-limits")
         resize(win, height: 720, width: 800)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
@@ -182,6 +197,34 @@ enum UITestHarness {
         check(abs(vc.remoteID.frame.midY - vc.accessPassword.frame.midY) < 1, "smoke-compact-row")
         check(abs((vc.remoteID.superview?.frame.height ?? 0) - vc.connectButton.frame.height) < 1, "smoke-connect-input-height")
         check(abs((vc.accessPassword.superview?.frame.height ?? 0) - vc.connectButton.frame.height) < 1, "smoke-connect-access-height")
+        check(abs((vc.hostIDField.superview?.frame.height ?? 0) - vc.hostCopyButton.frame.height) < 1, "smoke-host-id-height")
+        check(abs((vc.hostPasswordField.superview?.frame.height ?? 0) - vc.hostCopyButton.frame.height) < 1, "smoke-host-pw-height")
+        check(abs((vc.hostIDField.superview?.frame.width ?? 0) - (vc.remoteID.superview?.frame.width ?? 0)) < 1, "smoke-host-id-width")
+        check(abs((vc.hostPasswordField.superview?.frame.width ?? 0) - (vc.accessPassword.superview?.frame.width ?? 0)) < 1, "smoke-host-pw-width")
+        check(abs(vc.hostCopyButton.frame.width - vc.connectButton.frame.width) < 1, "smoke-host-connect-btn-width")
+        check(abs(vc.pasteButton.frame.width - vc.connectButton.frame.width) < 1, "smoke-paste-connect-btn-width")
+        let pasteRect = vc.pasteButton.convert(vc.pasteButton.bounds, to: nil)
+        let connectRect = vc.connectButton.convert(vc.connectButton.bounds, to: nil)
+        check(pasteRect.maxY < connectRect.minY, "smoke-paste-below-connect")
+        check(HubViewController.parsePublicDeviceInfo("https://example.org\nID: 477517348\nPassword: DEMO123456")?.id == "477517348", "smoke-parse-mac")
+        check(HubViewController.parsePublicDeviceInfo("Server: https://example.org\nDevice ID: 477517348\nPassword: -")?.password == "", "smoke-parse-linux-empty-pw")
+        check(HubViewController.parsePublicDeviceInfo("not-an-id") == nil, "smoke-parse-invalid")
+        vc.readClipboard = { "https://example.org\nID: 477517348\nPassword: DEMO123456" }
+        check(vc.pasteButton.accessibilityPerformPress(), "smoke-paste-press")
+        check(vc.remoteID.stringValue == "477517348" && vc.accessPassword.stringValue == "DEMO123456", "smoke-paste-filled")
+        vc.remoteID.stringValue = ""
+        vc.accessPassword.stringValue = ""
+        check(vc.hostCopyButton.accessibilityLabel() == AppLanguage.shared.t("public.copyInfo"), "smoke-host-btn-copy")
+        check(win.makeFirstResponder(vc.hostPasswordField), "smoke-host-pw-focus")
+        check(vc.hostCopyButton.accessibilityLabel() == AppLanguage.shared.t("public.save"), "smoke-host-btn-save")
+        check(vc.hostCopyButton.accessibilityPerformPress(), "smoke-host-btn-save-press")
+        check(win.firstResponder !== vc.hostPasswordField.currentEditor(), "smoke-host-pw-blur")
+        check(vc.hostCopyButton.accessibilityLabel() == AppLanguage.shared.t("public.copyInfo"), "smoke-host-btn-copy-after-save")
+        let hostRect = vc.hostCard.convert(vc.hostCard.bounds, to: nil)
+        let viewerRect = vc.remoteID.convert(vc.remoteID.bounds, to: nil)
+        check(hostRect.minY > viewerRect.maxY, "smoke-host-above-viewer")
+        let saveRect = vc.publicCard.saveButton.convert(vc.publicCard.saveButton.bounds, to: vc.publicCard.view)
+        check(abs(saveRect.midX - vc.publicCard.view.bounds.midX) < 1.5, "smoke-public-save-centered")
         let wideID = vc.remoteID.frame.width
         resize(win, height: HubTheme.minHeight, width: HubTheme.minWidth)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
@@ -190,7 +233,7 @@ enum UITestHarness {
         resize(win, height: 540)
         check(vc.remoteID.window === win && vc.remoteID.frame.width > 100, "smoke-viewer-visible")
         check(vc.accessPassword.window === win && vc.accessPassword.frame.width > 100, "smoke-access-visible")
-        for field in [vc.remoteID, vc.accessPassword, vc.publicCard.serverURLField] {
+        for field in [vc.hostPasswordField, vc.remoteID, vc.accessPassword, vc.publicCard.serverURLField] {
             check(win.makeFirstResponder(field), "smoke-editable")
             if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                                             timestamp: 0, windowNumber: win.windowNumber, context: nil,

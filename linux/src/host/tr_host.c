@@ -1,4 +1,5 @@
 #include "tr_host_internal.h"
+#include "tr_proc.h"
 #include "tr_serve_error_log.h"
 #include "tr_settings.h"
 #include "wol/tr_wol.h"
@@ -6,14 +7,18 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #ifdef __linux__
 #include <sys/random.h>
 #endif
+#include <sys/wait.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+
+extern char **environ;
 
 #define TR_SESSION_CONNECT_TIMEOUT_MS 30000ULL
 #define TR_SESSION_REAP_DISCONN_MS    5000ULL
@@ -415,6 +420,311 @@ static uint64_t run_update_check(tr_host_t *host, uint64_t now) {
     return now + 6ULL * 3600ULL * 1000ULL;
 }
 
+static bool is_valid_public_server_url(const char *url) {
+    if (!url) return false;
+    size_t prefix = 0;
+    if (strncmp(url, "https://", 8) == 0) prefix = 8;
+    else if (strncmp(url, "http://", 7) == 0) prefix = 7;
+    else return false;
+    size_t len = strlen(url);
+    if (len <= prefix) return false;
+    for (size_t i = prefix; i < len; ++i) {
+        unsigned char c = (unsigned char)url[i];
+        if (c <= 0x20 || c == 0x7f) return false;
+    }
+    return true;
+}
+
+static bool resolve_public_agent_path(char *out, size_t cap) {
+    if (!out || cap == 0) return false;
+    out[0] = '\0';
+    char self[PATH_MAX];
+    ssize_t slen = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (slen > 0) {
+        self[slen] = '\0';
+        char *slash = strrchr(self, '/');
+        if (slash) {
+            *slash = '\0';
+            int n = snprintf(out, cap, "%s/tailremote-agent", self);
+            if (n > 0 && (size_t)n < cap && access(out, X_OK) == 0) {
+                return true;
+            }
+        }
+    }
+    const char *path_env = getenv("PATH");
+    if (!path_env || !path_env[0]) path_env = "/usr/local/bin:/usr/bin:/bin";
+    const char *cur = path_env;
+    while (*cur) {
+        const char *colon = strchr(cur, ':');
+        size_t dlen = colon ? (size_t)(colon - cur) : strlen(cur);
+        if (dlen > 0 && dlen + 18 < cap) {
+            int n = snprintf(out, cap, "%.*s/tailremote-agent", (int)dlen, cur);
+            if (n > 0 && (size_t)n < cap && access(out, X_OK) == 0) {
+                return true;
+            }
+        }
+        if (!colon) break;
+        cur = colon + 1;
+    }
+    out[0] = '\0';
+    return false;
+}
+
+static char **build_public_agent_envp(const tr_public_settings_t *cfg) {
+    size_t base_n = 0;
+    if (environ) {
+        while (environ[base_n]) base_n++;
+    }
+    char **envp = (char **)calloc(base_n + 5, sizeof(char *));
+    if (!envp) return NULL;
+    size_t out_n = 0;
+    for (size_t i = 0; i < base_n; ++i) {
+        const char *e = environ[i];
+        if (strncmp(e, "TR_SERVER=", 10) == 0 ||
+            strncmp(e, "TR_SERVER_KEY=", 14) == 0 ||
+            strncmp(e, "TR_PASSWORD=", 12) == 0 ||
+            strncmp(e, "TR_INSECURE_TLS=", 16) == 0) {
+            continue;
+        }
+        envp[out_n++] = strdup(e);
+        if (!envp[out_n - 1]) goto fail;
+    }
+    char kv[512];
+    snprintf(kv, sizeof(kv), "TR_SERVER=%s", cfg->server_url);
+    envp[out_n++] = strdup(kv);
+    if (!envp[out_n - 1]) goto fail;
+    snprintf(kv, sizeof(kv), "TR_SERVER_KEY=%s", cfg->server_key);
+    envp[out_n++] = strdup(kv);
+    if (!envp[out_n - 1]) goto fail;
+    if (cfg->password[0]) {
+        snprintf(kv, sizeof(kv), "TR_PASSWORD=%s", cfg->password);
+        envp[out_n++] = strdup(kv);
+        if (!envp[out_n - 1]) goto fail;
+    }
+    snprintf(kv, sizeof(kv), "TR_INSECURE_TLS=%s", cfg->insecure_tls ? "1" : "0");
+    envp[out_n++] = strdup(kv);
+    if (!envp[out_n - 1]) goto fail;
+    envp[out_n] = NULL;
+    return envp;
+fail:
+    for (size_t i = 0; i < out_n; ++i) free(envp[i]);
+    free(envp);
+    return NULL;
+}
+
+static void free_envp(char **envp) {
+    if (!envp) return;
+    for (size_t i = 0; envp[i]; ++i) free(envp[i]);
+    free(envp);
+}
+
+static void stop_public_agent_locked(tr_host_t *host) {
+    pthread_mutex_lock(&host->mu);
+    pid_t pid = host->public_agent_pid;
+    pthread_mutex_unlock(&host->mu);
+    if (pid <= 0) return;
+
+    (void)kill(pid, SIGTERM);
+    int st = 0;
+    for (int i = 0; i < 25; ++i) {
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid || (r < 0 && errno == ECHILD)) {
+            pid = 0;
+            break;
+        }
+        struct timespec ts = { .tv_sec = 0, .tv_nsec = 20000000L };
+        nanosleep(&ts, NULL);
+    }
+    if (pid > 0) {
+        (void)kill(pid, SIGKILL);
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
+    }
+    pthread_mutex_lock(&host->mu);
+    host->public_agent_pid = 0;
+    pthread_mutex_unlock(&host->mu);
+}
+
+static bool start_public_agent_locked(tr_host_t *host) {
+    pthread_mutex_lock(&host->mu);
+    bool stopping = host->stopping;
+    tr_public_settings_t cfg = host->public_cfg;
+    pid_t existing = host->public_agent_pid;
+    uint16_t bound_port = host->http ? tailhttp_port(host->http) : host->cfg.port;
+    pthread_mutex_unlock(&host->mu);
+
+    if (stopping || !cfg.enabled || !cfg.server_url[0] || existing > 0) {
+        return existing > 0;
+    }
+    char agent_path[PATH_MAX];
+    if (!resolve_public_agent_path(agent_path, sizeof(agent_path))) {
+        pthread_mutex_lock(&host->mu);
+        snprintf(host->public_error, sizeof(host->public_error), "tailremote-agent binary not found");
+        pthread_mutex_unlock(&host->mu);
+        return false;
+    }
+    char **envp = build_public_agent_envp(&cfg);
+    if (!envp) {
+        pthread_mutex_lock(&host->mu);
+        snprintf(host->public_error, sizeof(host->public_error), "Out of memory starting public agent");
+        pthread_mutex_unlock(&host->mu);
+        return false;
+    }
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%u", (unsigned)bound_port);
+    char *const argv[] = { agent_path, "--local-port", port_str, NULL };
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        free_envp(envp);
+        pthread_mutex_lock(&host->mu);
+        snprintf(host->public_error, sizeof(host->public_error), "Failed to fork tailremote-agent");
+        pthread_mutex_unlock(&host->mu);
+        return false;
+    }
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0) {
+            if (devnull != STDIN_FILENO) {
+                (void)dup2(devnull, STDIN_FILENO);
+                close(devnull);
+            }
+        }
+        tr_proc_close_fds_from(3);
+        execve(agent_path, argv, envp);
+        _exit(127);
+    }
+    free_envp(envp);
+    pthread_mutex_lock(&host->mu);
+    host->public_agent_pid = pid;
+    host->public_error[0] = '\0';
+    pthread_mutex_unlock(&host->mu);
+    return true;
+}
+
+static void poll_public_agent(tr_host_t *host) {
+    if (!host || host->cfg.direct_mode) return;
+    pthread_mutex_lock(&host->public_ctrl_mu);
+    pthread_mutex_lock(&host->mu);
+    pid_t pid = host->public_agent_pid;
+    bool enabled = host->public_cfg.enabled;
+    bool has_url = (host->public_cfg.server_url[0] != '\0');
+    bool stopping = host->stopping;
+    uint64_t retry_ms = host->public_agent_next_retry_ms;
+    pthread_mutex_unlock(&host->mu);
+
+    if (pid > 0) {
+        int st = 0;
+        pid_t r = waitpid(pid, &st, WNOHANG);
+        if (r == pid || (r < 0 && errno == ECHILD)) {
+            pthread_mutex_lock(&host->mu);
+            host->public_agent_pid = 0;
+            if (enabled && !stopping) {
+                if (r == pid && WIFEXITED(st)) {
+                    snprintf(host->public_error, sizeof(host->public_error),
+                             "Public agent exited (%d)", WEXITSTATUS(st));
+                } else {
+                    snprintf(host->public_error, sizeof(host->public_error),
+                             "Public agent exited");
+                }
+                host->public_agent_next_retry_ms = tr_host_now_ms() + 5000ULL;
+            }
+            pthread_mutex_unlock(&host->mu);
+        }
+    } else if (enabled && has_url && !stopping) {
+        uint64_t now = tr_host_now_ms();
+        if (now >= retry_ms) {
+            if (!start_public_agent_locked(host)) {
+                pthread_mutex_lock(&host->mu);
+                host->public_agent_next_retry_ms = now + 5000ULL;
+                pthread_mutex_unlock(&host->mu);
+            }
+        }
+    }
+    pthread_mutex_unlock(&host->public_ctrl_mu);
+}
+
+void tr_host_handle_public_control(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req) {
+    tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
+    const tr_jv_t *en_val = tr_jv_get(body, "enabled");
+    const tr_jv_t *url_val = tr_jv_get(body, "serverUrl");
+    const tr_jv_t *key_val = tr_jv_get(body, "serverKey");
+    const tr_jv_t *pw_val = tr_jv_get(body, "password");
+    const tr_jv_t *tls_val = tr_jv_get(body, "insecureTls");
+
+    pthread_mutex_lock(&host->public_ctrl_mu);
+    pthread_mutex_lock(&host->mu);
+    tr_public_settings_t next = host->public_cfg;
+    pthread_mutex_unlock(&host->mu);
+
+    if (en_val) next.enabled = tr_jv_bool(en_val, next.enabled);
+    if (tr_jv_is_str(url_val)) {
+        snprintf(next.server_url, sizeof(next.server_url), "%s", tr_jv_str(url_val, ""));
+        size_t ulen = strlen(next.server_url);
+        while (ulen > 0 && next.server_url[ulen - 1] == '/') next.server_url[--ulen] = '\0';
+    }
+    if (tr_jv_is_str(key_val)) {
+        snprintf(next.server_key, sizeof(next.server_key), "%s", tr_jv_str(key_val, ""));
+    }
+    if (tr_jv_is_str(pw_val)) {
+        snprintf(next.password, sizeof(next.password), "%s", tr_jv_str(pw_val, ""));
+    }
+    if (tls_val) next.insecure_tls = tr_jv_bool(tls_val, next.insecure_tls);
+    tr_json_free(body);
+
+    if (next.enabled && !is_valid_public_server_url(next.server_url)) {
+        pthread_mutex_unlock(&host->public_ctrl_mu);
+        tailhttp_send_error(conn, 400, "Enter a valid http:// or https:// Server URL.", NULL, false);
+        return;
+    }
+    if (!tr_settings_save_public(&next)) {
+        pthread_mutex_unlock(&host->public_ctrl_mu);
+        tailhttp_send_error(conn, 500, "Failed to save public.env.", NULL, false);
+        return;
+    }
+
+    stop_public_agent_locked(host);
+    pthread_mutex_lock(&host->mu);
+    host->public_cfg = next;
+    host->public_error[0] = '\0';
+    host->public_agent_next_retry_ms = 0;
+    pthread_mutex_unlock(&host->mu);
+
+    bool start_ok = true;
+    if (next.enabled) {
+        start_ok = start_public_agent_locked(host);
+    }
+
+    pthread_mutex_lock(&host->mu);
+    bool enabled = host->public_cfg.enabled;
+    pid_t pid = host->public_agent_pid;
+    char err[192];
+    snprintf(err, sizeof(err), "%s", host->public_error);
+    pthread_mutex_unlock(&host->mu);
+    pthread_mutex_unlock(&host->public_ctrl_mu);
+
+    if (!start_ok) {
+        tailhttp_send_error(conn, 500, err[0] ? err : "Failed to start tailremote-agent.", NULL, false);
+        return;
+    }
+
+    const char *status = !enabled ? "stopped" : (pid > 0 ? "online" : "connecting");
+    tr_jb_t jb;
+    tr_jb_init(&jb, 256);
+    tr_jb_obj_begin(&jb);
+    tr_jb_kv_bool(&jb, "enabled", enabled);
+    tr_jb_kv_str(&jb, "status", status);
+    if (err[0]) tr_jb_kv_str(&jb, "error", err);
+    tr_jb_obj_end(&jb);
+    size_t jlen = 0;
+    char *json = tr_jb_take(&jb, &jlen);
+    if (json) {
+        tailhttp_send_json(conn, 200, json, jlen, NULL);
+        free(json);
+    } else {
+        tailhttp_send_error(conn, 500, "Out of memory.", NULL, false);
+    }
+}
+
 static void *reaper_thread_main(void *arg) {
     tr_host_t *host = (tr_host_t *)arg;
     uint64_t start_ms = tr_host_now_ms();
@@ -436,6 +746,7 @@ static void *reaper_thread_main(void *arg) {
         pthread_mutex_unlock(&host->reaper_mu);
         pthread_mutex_lock(&host->mu);
         bool idle_pending = tr_vdisp_idle_pending(&host->vdisp);
+        bool pub_watch = (!host->cfg.direct_mode && host->public_cfg.enabled);
         pthread_mutex_unlock(&host->mu);
         pthread_mutex_lock(&host->reaper_mu);
         if (host->reaper_stop) break;
@@ -444,13 +755,14 @@ static void *reaper_thread_main(void *arg) {
         clock_gettime(CLOCK_MONOTONIC, &ts);
         uint64_t cur_ms = tr_host_now_ms();
         bool update_soon = (next_update_check_ms <= cur_ms + 2000ULL);
-        ts.tv_sec += (idle_pending || update_soon) ? 1 : (ts_needs_recovery ? 4 : 5);
+        ts.tv_sec += (idle_pending || update_soon || pub_watch) ? 1 : (ts_needs_recovery ? 4 : 5);
         pthread_cond_timedwait(&host->reaper_cv, &host->reaper_mu, &ts);
         if (host->reaper_stop) break;
         pthread_mutex_unlock(&host->reaper_mu);
 
         tr_host_reap_stale_sessions(host);
         cleanup_idle_virtual_display(host);
+        poll_public_agent(host);
         uint64_t now = tr_host_now_ms();
         bool periodic_check = (now >= last_ts_check_ms && (now - last_ts_check_ms) >= 30000ULL);
         if (ts_needs_recovery || periodic_check) {
@@ -499,6 +811,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
         if (ds.token[0]) {
             snprintf(host->direct_token, sizeof(host->direct_token), "%s", ds.token);
         }
+        tr_settings_load_public(&host->public_cfg);
     }
     if (cfg->direct_token && cfg->direct_token[0]) {
         snprintf(host->direct_token, sizeof(host->direct_token), "%s", cfg->direct_token);
@@ -511,6 +824,7 @@ tr_host_t *tr_host_create(const tr_host_config_t *cfg) {
 
     pthread_mutex_init(&host->mu, NULL);
     pthread_mutex_init(&host->direct_ctrl_mu, NULL);
+    pthread_mutex_init(&host->public_ctrl_mu, NULL);
     pthread_mutex_init(&host->vdisp_mu, NULL);
     pthread_mutex_init(&host->sleep_inhibit_mu, NULL);
     pthread_mutex_init(&host->reaper_mu, NULL);
@@ -612,6 +926,12 @@ int tr_host_start(tr_host_t *host) {
 
     tr_host_sync_direct_mdns(host);
 
+    if (!host->cfg.direct_mode && host->public_cfg.enabled && host->public_cfg.server_url[0]) {
+        pthread_mutex_lock(&host->public_ctrl_mu);
+        (void)start_public_agent_locked(host);
+        pthread_mutex_unlock(&host->public_ctrl_mu);
+    }
+
     host->reaper_stop = false;
     atomic_store(&host->update_stop, false);
     if (pthread_create(&host->reaper_thread, NULL, reaper_thread_main, host) == 0) {
@@ -638,6 +958,9 @@ void tr_host_stop(tr_host_t *host) {
         pthread_join(host->reaper_thread, NULL);
         host->reaper_started = false;
     }
+    pthread_mutex_lock(&host->public_ctrl_mu);
+    stop_public_agent_locked(host);
+    pthread_mutex_unlock(&host->public_ctrl_mu);
     /* Stop main control server before direct_http */
     if (host->http) {
         tailhttp_stop(host->http);
@@ -694,6 +1017,7 @@ void tr_host_destroy(tr_host_t *host) {
     pthread_mutex_destroy(&host->sleep_inhibit_mu);
     pthread_mutex_destroy(&host->vdisp_mu);
     pthread_mutex_destroy(&host->direct_ctrl_mu);
+    pthread_mutex_destroy(&host->public_ctrl_mu);
     pthread_mutex_destroy(&host->mu);
     free(host);
 }

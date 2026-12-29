@@ -144,6 +144,7 @@ add_library(host STATIC
   host/transfer/TransferClipboard.cpp
   host/transfer/TransferClipboardBridge.cpp
   host/DirectNetwork.cpp
+  host/PublicNetwork.cpp
   host/mdns/DirectMdns.cpp
   host/Firewall.cpp
   host/WakeOnLAN.cpp

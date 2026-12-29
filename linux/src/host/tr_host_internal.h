@@ -11,6 +11,7 @@
 #include "tr_input.h"
 #include "tr_json.h"
 #include "tr_omarchy.h"
+#include "tr_settings.h"
 #include "tr_tailscale.h"
 #include "mdns/tr_mdns.h"
 #include "transfer/tr_transfer.h"
@@ -19,6 +20,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <sys/types.h>
 
 #define TR_MAX_SESSIONS              8
 #define TR_MAX_DISPLAYS              16
@@ -119,8 +121,13 @@ struct tr_host {
 
     pthread_mutex_t mu;
     pthread_mutex_t direct_ctrl_mu;
+    pthread_mutex_t public_ctrl_mu;
     pthread_mutex_t vdisp_mu;
     pthread_mutex_t sleep_inhibit_mu;
+    tr_public_settings_t public_cfg;
+    pid_t public_agent_pid;
+    uint64_t public_agent_next_retry_ms;
+    char public_error[192];
     bool stopping;
     uint64_t direct_auth_gen;
     int pending_offers;
@@ -152,6 +159,7 @@ bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s);
 void tr_host_wake_reaper(tr_host_t *host);
 bool tr_host_update_idle_state_locked(tr_host_t *host);
 void tr_host_reap_stale_sessions(tr_host_t *host);
+void tr_host_handle_public_control(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req);
 
 /* tr_host_http.c */
 void tr_host_get_caller_ip(const tr_host_t *host, const tailhttp_req_t *req, bool is_direct_req,

@@ -329,8 +329,8 @@ static void draw_icon_link(const tr_gfx_t *g, cairo_t *cr,
     g->restore(cr);
 }
 
-static void draw_icon_check(const tr_gfx_t *g, cairo_t *cr,
-                            double cx, double cy, tr_rgba_t col) {
+void tr_panel_draw_icon_check(const tr_gfx_t *g, cairo_t *cr,
+                              double cx, double cy, tr_rgba_t col) {
     g->save(cr);
     tr_panel_set_color(g, cr, col);
     g->set_line_width(cr, 1.8);
@@ -580,7 +580,7 @@ void tr_panel_draw_share_action_btn(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,
         double tw = 0.0, th = 0.0;
         tr_panel_measure_text(g, cr, label, f_btn, r.w - 30.0, &tw, &th);
         double iw = 13.0, gap = 6.0, sx = r.x + (r.w - (iw + gap + tw)) * 0.5;
-        if (copied) draw_icon_check(g, cr, sx + iw * 0.5, r.y + r.h * 0.5, fg);
+        if (copied) tr_panel_draw_icon_check(g, cr, sx + iw * 0.5, r.y + r.h * 0.5, fg);
         else        draw_icon_link(g, cr, sx + iw * 0.5, r.y + r.h * 0.5, fg);
         tr_panel_draw_text_box(g, cr, label, sx + iw + gap, r.y, tw + 4.0, r.h, f_btn, fg);
     } else {

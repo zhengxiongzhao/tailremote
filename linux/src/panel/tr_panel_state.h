@@ -35,11 +35,11 @@ typedef enum {
 typedef enum {
     TR_FOCUS_NONE = 0,
     TR_FOCUS_DIRECT_PORT = 1,
-    TR_FOCUS_PUBLIC_REMOTE_ID = 2,
+    TR_FOCUS_PUBLIC_HOST_PW = 2,
+    TR_FOCUS_PUBLIC_REMOTE_ID,
     TR_FOCUS_PUBLIC_ACCESS,
     TR_FOCUS_PUBLIC_SERVER_URL,
     TR_FOCUS_PUBLIC_SERVER_KEY,
-    TR_FOCUS_PUBLIC_PASSWORD,
 } tr_panel_focus_t;
 
 typedef struct {
@@ -126,6 +126,7 @@ typedef struct {
     char public_remove_name[80];
     int64_t public_copied_until_ms;
     bool public_dirty;
+    bool public_host_pw_dirty;
     tr_panel_focus_t focus;
     bool focus_select_all;
 
@@ -168,6 +169,8 @@ bool tr_panel_local_http_request(uint16_t port, const char *method, const char *
                                  const char **body_out, size_t *body_len_out,
                                  int *http_status_out);
 bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_state_t *st,
+                                char *err_out, size_t err_cap);
+bool tr_panel_post_local_public(uint16_t port, const char *json_body, tr_panel_state_t *st,
                                 char *err_out, size_t err_cap);
 void tr_panel_init_state_defaults(tr_panel_state_t *st);
 void tr_panel_refresh_live_state(tr_panel_state_t *st, uint16_t host_port, bool fuzz_mode);

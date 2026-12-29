@@ -28,15 +28,19 @@ static void drawControl(int id) {
                        : isErrHint                                                         ? warnOrange
                                                                                            : muted;
         drawText(controls[id].text, fmt, 0.0f, 0.0f, float(bw), float(bh), col);
-    } else if (id == TabTailscale || id == TabDirect) {
+    } else if (id == TabTailscale || id == TabDirect || id == TabPublic) {
         bool isTs = (id == TabTailscale);
-        bool selected = (isTs && shareTab == ShareTab::Tailscale) || (!isTs && shareTab == ShareTab::Direct);
+        bool isDir = (id == TabDirect);
+        bool selected = (isTs && shareTab == ShareTab::Tailscale) ||
+                        (isDir && shareTab == ShareTab::Direct) ||
+                        (!isTs && !isDir && shareTab == ShareTab::Public);
         bool active = isTs ? (!model.url.empty() && model.networkError.empty())
-                           : (model.directEnabled && model.directError.empty());
+                           : isDir ? (model.directEnabled && model.directError.empty())
+                                   : (model.publicEnabled && model.publicStatus == "connected");
         if (!selected && hot) {
             fillRoundRect(0.0f, 0.0f, float(bw), float(bh), pxf(6.0f), btnHover, line, 0.0f, 0.0f);
         }
-        std::wstring label = isTs ? L"Tailscale" : L"LAN / VPN";
+        std::wstring label = isTs ? L"Tailscale" : isDir ? L"LAN / VPN" : T(tv::i18n::Key::PublicTab);
         auto *tf = selected ? fmtTabSemiBold.Get() : fmtTabMedium.Get();
         float tw = measureTextWidth(label, tf);
         float dotD = pxf(6.0f);
@@ -51,6 +55,32 @@ static void drawControl(int id) {
                  selected ? ink : muted);
     } else if (id == DirToggle) {
         drawToggleSwitch(0.0f, 0.0f, float(bw), float(bh), toggleAnim, hot, enabled);
+    } else if (id == PubToggle) {
+        drawToggleSwitch(0.0f, 0.0f, float(bw), float(bh), model.publicEnabled ? 1.0f : 0.0f, hot, enabled);
+    } else if (id == PubInsecureTls) {
+        float boxSz = pxf(14.0f);
+        drawCheckbox(0.0f, (float(bh) - boxSz) * 0.5f, boxSz, pubInsecureTls, hot, enabled);
+        drawText(T(tv::i18n::Key::PublicInsecureTls), fmtSmall.Get(), boxSz + pxf(8.0f), 0.0f,
+                 float(bw) - boxSz - pxf(8.0f), float(bh), ink);
+    } else if (id == PubHostActionBtn || id == PubConnectBtn || id == PubSaveBtn || id == PubRemoveConfirmBtn) {
+        std::wstring label =
+            id == PubHostActionBtn    ? (pubHostPwFocused ? T(tv::i18n::Key::PublicSaveBtn)
+                                                          : (pubCopied ? T(tv::i18n::Key::BtnCopied) : T(tv::i18n::Key::PublicCopyBtn)))
+            : id == PubConnectBtn     ? T(tv::i18n::Key::PublicConnectBtn)
+            : id == PubSaveBtn        ? T(tv::i18n::Key::PublicSaveAndShareBtn)
+                                      : T(tv::i18n::Key::PublicRemoveBtn);
+        COLORREF topC = (id == PubRemoveConfirmBtn) ? warnOrange : accent;
+        if (pressed) topC = RGB(std::max(0, int(GetRValue(topC)) - 18), std::max(0, int(GetGValue(topC)) - 18), std::max(0, int(GetBValue(topC)) - 18));
+        fillGradientButton(0.0f, 0.0f, float(bw), float(bh), pxf(8.0f), topC, topC, hot ? 0.2f : 0.12f);
+        drawText(label, fmtSemiBold.Get(), 0.0f, 0.0f, float(bw), float(bh), accentText, DWRITE_TEXT_ALIGNMENT_CENTER);
+    } else if (id == PubPasteBtn || id == PubRefreshBtn || id == PubRemoveCancelBtn) {
+        std::wstring label =
+            id == PubPasteBtn    ? T(tv::i18n::Key::PublicPasteBtn)
+            : id == PubRefreshBtn ? T(tv::i18n::Key::PublicRefreshBtn)
+                                 : T(tv::i18n::Key::VddCancelBtn);
+        COLORREF fill = pressed ? tint : hot ? btnHover : card;
+        fillRoundRect(0.0f, 0.0f, float(bw), float(bh), pxf(7.0f), fill, line, 0.85f, 1.0f);
+        drawText(label, fmtSmall.Get(), 0.0f, 0.0f, float(bw), float(bh), ink, DWRITE_TEXT_ALIGNMENT_CENTER);
     } else if (id == DirPortPill) {
         auto text = controls[DirPortPill].text;
         auto *tf = fmtMono ? fmtMono.Get() : fmtSmall.Get();
@@ -565,42 +595,170 @@ void paint() {
         rt->SetTransform(D2D1::Matrix3x2F::Translation(0, float(-scrollY)));
         ensureShadows();
 
-        // Share This PC card with smooth animated height & Gaussian soft shadow
-        float cardTopF = 82.0f;
-        float cardH = currentCardH;
         float borderAlpha = highContrast ? 1.0f : darkMode ? 0.72f : 1.0f;
-        drawNineSliceShadow(cardShadowBmp.Get(), pxf(20.0f), pxf(cardTopF), pxf(float(width - 40)), pxf(cardH),
-                            px(14), std::max(4, px(7)), pxf(2.0f));
-        fillRoundRect(pxf(20.0f), pxf(cardTopF), pxf(float(width - 40)), pxf(cardH), pxf(14.0f), card, line,
-                      borderAlpha);
-        if (shareTab == ShareTab::Tailscale) {
-            drawLaptopTile(pxf(36.0f), pxf(cardTopF + 15.0f), pxf(40.0f), pxf(40.0f), pxf(10.0f), false,
-                           model.deviceType == "desktop");
-        } else if (model.directEnabled && cardH >= 120.0f) {
-            auto divBr = makeBrush(dividerLine);
-            const float divY = cardTopF + (model.directError.empty() ? 61.0f : 103.0f);
-            rt->DrawLine(D2D1::Point2F(pxf(36.0f), pxf(divY)),
-                            D2D1::Point2F(pxf(float(width - 36)), pxf(divY)), divBr.Get(), 1.0f);
+        if (shareTab == ShareTab::Public) {
+            auto drawCardRect = [&](const RECT &rc) {
+                if (IsRectEmpty(&rc)) return;
+                float x = float(rc.left), y = float(rc.top) + float(scrollY);
+                float w = float(rc.right - rc.left), h = float(rc.bottom - rc.top);
+                drawNineSliceShadow(cardShadowBmp.Get(), x, y, w, h, px(14), std::max(4, px(7)), pxf(2.0f));
+                fillRoundRect(x, y, w, h, pxf(14.0f), card, line, borderAlpha);
+            };
+            auto drawInputBox = [&](const RECT &rc, HWND editHwnd) {
+                if (IsRectEmpty(&rc)) return;
+                bool foc = (editHwnd && GetFocus() == editHwnd);
+                fillRoundRect(float(rc.left), float(rc.top) + float(scrollY), float(rc.right - rc.left),
+                              float(rc.bottom - rc.top), pxf(8.0f), card, foc ? accent : line,
+                              foc ? 1.0f : 0.9f, foc ? 1.5f : 1.0f);
+            };
+            auto drawSectionAt = [&](const std::wstring &title, const RECT &cardRc) {
+                if (IsRectEmpty(&cardRc)) return;
+                drawText(title, fmtSmall.Get(), float(cardRc.left) + pxf(2.0f),
+                         float(cardRc.top) + float(scrollY) - pxf(24.0f), float(cardRc.right - cardRc.left), pxf(20.0f), muted);
+            };
+
+            drawSectionAt(T(tv::i18n::Key::PublicThisDeviceTitle), pubThisDeviceRect);
+            drawCardRect(pubThisDeviceRect);
+            if (!IsRectEmpty(&pubThisDeviceRect)) {
+                float rowY = float(pubThisDeviceRect.top) + float(scrollY) + pxf(14.0f);
+                drawLaptopTile(pxf(36.0f), rowY, pxf(34.0f), pxf(34.0f), pxf(9.0f), true, model.deviceType == "desktop");
+                float tagX = pxf(78.0f), tagY = rowY + pxf(8.0f);
+                fillRoundRect(tagX, tagY, pxf(22.0f), pxf(18.0f), pxf(5.0f), tint, line, 0.4f, 1.0f);
+                drawText(L"ID", fmtSmall.Get(), tagX, tagY, pxf(22.0f), pxf(18.0f), accent, DWRITE_TEXT_ALIGNMENT_CENTER);
+                std::wstring idTxt = model.publicDeviceId.empty() ? L"--------" : tv::i18n::toWide(model.publicDeviceId);
+                float idX = tagX + pxf(28.0f);
+                float idW = std::max(pxf(20.0f), float(pubHostPwBoxRect.left) - pxf(8.0f) - idX);
+                drawText(idTxt, fmtMono ? fmtMono.Get() : fmtMedium.Get(), idX, rowY, idW, pxf(34.0f), ink);
+                if (!pubHostError.empty()) {
+                    drawText(pubHostError, fmtSmall.Get(), pxf(36.0f), rowY + pxf(38.0f), pxf(float(width - 72)), pxf(18.0f), warnOrange);
+                }
+            }
+            drawInputBox(pubHostPwBoxRect, pubHostPwHwnd);
+            drawControl(PubHostActionBtn);
+
+            drawSectionAt(T(tv::i18n::Key::PublicConnectTitle), pubConnectCardRect);
+            drawCardRect(pubConnectCardRect);
+            drawInputBox(pubRemoteIdBoxRect, pubRemoteIdHwnd);
+            drawInputBox(pubRemotePwBoxRect, pubRemotePwHwnd);
+            drawControl(PubConnectBtn);
+            if (!IsRectEmpty(&pubConnectCardRect)) {
+                float row1Bot = float(pubConnectCardRect.top) + float(scrollY) + pxf(48.0f);
+                if (!pubViewerError.empty()) {
+                    drawText(pubViewerError, fmtSmall.Get(), pxf(36.0f), row1Bot + pxf(4.0f), pxf(float(width - 72)), pxf(18.0f), warnOrange);
+                    row1Bot += pxf(20.0f);
+                }
+                float hintW = std::max(pxf(40.0f), float(controls[PubPasteBtn].rect.left) - pxf(44.0f));
+                drawText(T(tv::i18n::Key::PublicPasteHint), fmtSmall.Get(), pxf(36.0f), row1Bot + pxf(8.0f), hintW, pxf(28.0f), muted);
+            }
+            drawControl(PubPasteBtn);
+
+            drawSectionAt(T(tv::i18n::Key::SectionMyDevices), pubDevicesCardRect);
+            drawControl(PubRefreshBtn);
+            drawCardRect(pubDevicesCardRect);
+            if (!IsRectEmpty(&pubDevicesCardRect)) {
+                float c3x = float(pubDevicesCardRect.left), c3y = float(pubDevicesCardRect.top) + float(scrollY);
+                float c3w = float(pubDevicesCardRect.right - pubDevicesCardRect.left);
+                if (!pubRemoveId.empty()) {
+                    std::wstring msg = tv::i18n::format(T(tv::i18n::Key::PublicRemoveConfirmFmt), L"{name}",
+                                                        tv::i18n::toWide(pubRemoveLabel));
+                    float msgW = std::max(pxf(60.0f), float(controls[PubRemoveConfirmBtn].rect.left) - c3x - pxf(24.0f));
+                    drawText(msg, fmtSmall.Get(), c3x + pxf(16.0f), c3y + pxf(12.0f), msgW, pxf(32.0f), ink);
+                    drawControl(PubRemoveConfirmBtn);
+                    drawControl(PubRemoveCancelBtn);
+                } else if (pubPeers.empty()) {
+                    drawText(T(tv::i18n::Key::PublicMyDevicesEmpty), fmtSmall.Get(), c3x + pxf(16.0f), c3y + pxf(14.0f),
+                             c3w - pxf(32.0f), pxf(24.0f), muted);
+                } else {
+                    for (size_t i = 0; i < pubPeers.size(); ++i) {
+                        const auto &peer = pubPeers[i];
+                        float ry = c3y + float(i) * pxf(52.0f);
+                        if (i > 0) {
+                            auto dbr = makeBrush(dividerLine);
+                            rt->DrawLine(D2D1::Point2F(c3x + pxf(16.0f), ry),
+                                         D2D1::Point2F(c3x + c3w - pxf(16.0f), ry), dbr.Get(), 1.0f);
+                        }
+                        drawLaptopTile(c3x + pxf(16.0f), ry + pxf(11.0f), pxf(30.0f), pxf(30.0f), pxf(8.0f),
+                                       peer.online, peer.platform == "windows" || peer.platform == "linux");
+                        std::wstring title = tv::i18n::toWide(peer.name.empty() ? peer.id : peer.name);
+                        std::wstring sub = tv::i18n::toWide(peer.id) + L" · " +
+                                           T(peer.online ? tv::i18n::Key::DeviceOnline : tv::i18n::Key::DeviceOffline);
+                        float textLeft = c3x + pxf(56.0f);
+                        float textRight = (i < pubPeerRemoveRects.size()) ? float(pubPeerRemoveRects[i].left) - pxf(8.0f) : (c3x + c3w - pxf(16.0f));
+                        float tw = std::max(pxf(40.0f), textRight - textLeft);
+                        drawText(title, fmtMedium.Get(), textLeft, ry + pxf(8.0f), tw, pxf(18.0f), ink);
+                        drawText(sub, fmtSmall.Get(), textLeft, ry + pxf(26.0f), tw, pxf(16.0f), peer.online ? goodText : muted);
+                        if (i < pubPeerRemoveRects.size()) {
+                            const auto &rc = pubPeerRemoveRects[i];
+                            fillRoundRect(float(rc.left), float(rc.top) + float(scrollY), float(rc.right - rc.left),
+                                          float(rc.bottom - rc.top), pxf(7.0f), card, line, 0.85f, 1.0f);
+                            drawText(T(tv::i18n::Key::PublicRemoveBtn), fmtSmall.Get(), float(rc.left), float(rc.top) + float(scrollY),
+                                     float(rc.right - rc.left), float(rc.bottom - rc.top), ink, DWRITE_TEXT_ALIGNMENT_CENTER);
+                        }
+                        if (i < pubPeerConnectRects.size()) {
+                            const auto &rc = pubPeerConnectRects[i];
+                            fillGradientButton(float(rc.left), float(rc.top) + float(scrollY), float(rc.right - rc.left),
+                                               float(rc.bottom - rc.top), pxf(7.0f), accent, accent, 0.14f);
+                            drawText(T(tv::i18n::Key::DeviceConnectBtn), fmtSemiBold.Get(), float(rc.left), float(rc.top) + float(scrollY),
+                                     float(rc.right - rc.left), float(rc.bottom - rc.top), accentText, DWRITE_TEXT_ALIGNMENT_CENTER);
+                        }
+                    }
+                }
+            }
+
+            drawSectionAt(T(tv::i18n::Key::PublicServerTitle), pubServerCardRect);
+            drawCardRect(pubServerCardRect);
+            if (!IsRectEmpty(&pubServerCardRect)) {
+                float c4x = float(pubServerCardRect.left), c4y = float(pubServerCardRect.top) + float(scrollY);
+                std::wstring stText = !model.publicEnabled ? T(tv::i18n::Key::DirectSubtitleInactive)
+                                    : model.publicStatus == "connected" ? T(tv::i18n::Key::StatusReady)
+                                    : !model.publicError.empty() ? model.publicError
+                                    : T(tv::i18n::Key::StatusStarting);
+                COLORREF stCol = !model.publicError.empty() ? warnOrange : (model.publicStatus == "connected" ? goodText : muted);
+                float stW = std::max(pxf(60.0f), float(controls[PubToggle].rect.left) - c4x - pxf(24.0f));
+                drawText(stText, fmtMedium.Get(), c4x + pxf(16.0f), c4y + pxf(13.0f), stW, pxf(24.0f), stCol);
+            }
+            drawControl(PubToggle);
+            drawInputBox(pubServerUrlBoxRect, pubServerUrlHwnd);
+            drawInputBox(pubServerKeyBoxRect, pubServerKeyHwnd);
+            drawControl(PubInsecureTls);
+            drawControl(PubSaveBtn);
+        } else {
+            // Share This PC card with smooth animated height & Gaussian soft shadow
+            float cardTopF = 82.0f;
+            float cardH = currentCardH;
+            drawNineSliceShadow(cardShadowBmp.Get(), pxf(20.0f), pxf(cardTopF), pxf(float(width - 40)), pxf(cardH),
+                                px(14), std::max(4, px(7)), pxf(2.0f));
+            fillRoundRect(pxf(20.0f), pxf(cardTopF), pxf(float(width - 40)), pxf(cardH), pxf(14.0f), card, line,
+                          borderAlpha);
+            if (shareTab == ShareTab::Tailscale) {
+                drawLaptopTile(pxf(36.0f), pxf(cardTopF + 15.0f), pxf(40.0f), pxf(40.0f), pxf(10.0f), false,
+                               model.deviceType == "desktop");
+            } else if (model.directEnabled && cardH >= 120.0f) {
+                auto divBr = makeBrush(dividerLine);
+                const float divY = cardTopF + (model.directError.empty() ? 61.0f : 103.0f);
+                rt->DrawLine(D2D1::Point2F(pxf(36.0f), pxf(divY)),
+                                D2D1::Point2F(pxf(float(width - 36)), pxf(divY)), divBr.Get(), 1.0f);
+            }
+
+            // My Devices grouped inset card with true Gaussian soft shadow
+            drawNineSliceShadow(cardShadowBmp.Get(), pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
+                                pxf(float(devicesCardHeight())), px(14), std::max(4, px(7)), pxf(2.0f));
+            fillRoundRect(pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
+                          pxf(float(devicesCardHeight())), pxf(14.0f), card, line, borderAlpha);
+
+            drawControl(SectionLabel);
+            rt->SetTransform(D2D1::Matrix3x2F::Identity());
+            rt->PushAxisAlignedClip(D2D1::RectF(0, float(px(82)-scrollY), float(client.right),
+                                                pxf(82 + cardH)-scrollY), D2D1_ANTIALIAS_MODE_ALIASED);
+            for (int id : {HostLabel, HintLabel, Copy, QR, TsOpenConsole, TsCopyAiBtn, DirectTitle, DirToggle,
+                           DirectSubtitle, DirCopyAiBtn, DirPortPill, DirAddrCombo, NoInterface, DirCopyBtn, DirResetBtn,
+                           DirQrBtn})
+                drawControl(id);
+            rt->PopAxisAlignedClip();
+            drawControl(PeersTitle);
+            drawControl(EmptyLabel);
+            for (int id = FirstPeer; id < int(controls.size()); ++id) drawControl(id);
         }
-
-        // My Devices grouped inset card with true Gaussian soft shadow
-        drawNineSliceShadow(cardShadowBmp.Get(), pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
-                            pxf(float(devicesCardHeight())), px(14), std::max(4, px(7)), pxf(2.0f));
-        fillRoundRect(pxf(20.0f), pxf(float(deviceTop())), pxf(float(width - 40)),
-                      pxf(float(devicesCardHeight())), pxf(14.0f), card, line, borderAlpha);
-
-        drawControl(SectionLabel);
-        rt->SetTransform(D2D1::Matrix3x2F::Identity());
-        rt->PushAxisAlignedClip(D2D1::RectF(0, float(px(82)-scrollY), float(client.right),
-                                            pxf(82 + cardH)-scrollY), D2D1_ANTIALIAS_MODE_ALIASED);
-        for (int id : {HostLabel, HintLabel, Copy, QR, TsOpenConsole, TsCopyAiBtn, DirectTitle, DirToggle,
-                       DirectSubtitle, DirCopyAiBtn, DirPortPill, DirAddrCombo, NoInterface, DirCopyBtn, DirResetBtn,
-                       DirQrBtn})
-            drawControl(id);
-        rt->PopAxisAlignedClip();
-        drawControl(PeersTitle);
-        drawControl(EmptyLabel);
-        for (int id = FirstPeer; id < int(controls.size()); ++id) drawControl(id);
         rt->SetTransform(D2D1::Matrix3x2F::Identity());
         // Thin Direct2D overlay pill scrollbar on right edge when middle content overflows
         int maxSc = maxContentScroll();
@@ -622,7 +780,7 @@ void paint() {
 
         // Fixed header centered segmented tab track
         {
-            constexpr float kSegW = 178.0f, kSegH = 26.0f;
+            constexpr float kSegW = 248.0f, kSegH = 26.0f;
             float segX = float((width - int(kSegW)) / 2);
             fillRoundRect(pxf(segX), pxf(11.0f), pxf(kSegW), pxf(kSegH), pxf(8.0f), segTrack, line,
                           highContrast ? 1.0f : darkMode ? 0.35f : 0.0f, 1.0f);
@@ -635,9 +793,9 @@ void paint() {
             rt->DrawLine(D2D1::Point2F(0.0f, fy), D2D1::Point2F(pxf(float(width)), fy), dbr.Get(), 1.0f);
         }
 
-        fillRoundRect(pxf(float((width - 178) / 2 + 2) + 88 * tabAnim), pxf(13), pxf(86), pxf(22), pxf(6),
+        fillRoundRect(pxf(float((width - 248) / 2 + 2) + 82 * tabAnim), pxf(13), pxf(80), pxf(22), pxf(6),
                       segSelected, line, highContrast ? 1.f : darkMode ? .85f : .45f);
-        for (int id : {StatusLabel, TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, FooterVersion, RemoteUnlock, Login})
+        for (int id : {StatusLabel, TabTailscale, TabDirect, TabPublic, WinMinBtn, WinCloseBtn, FooterVersion, RemoteUnlock, Login})
             drawControl(id);
         const HRESULT endHr = rt->EndDraw();
         if (SUCCEEDED(endHr)) {

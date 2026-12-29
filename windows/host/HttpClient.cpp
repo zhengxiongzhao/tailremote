@@ -157,6 +157,13 @@ ClientResponse Connection::send(const RequestOptions& opts) const {
         res.winHttpError = GetLastError();
         return res;
     }
+    if (opts.secure && opts.insecureTls) {
+        DWORD secFlags = SECURITY_FLAG_IGNORE_UNKNOWN_CA |
+                         SECURITY_FLAG_IGNORE_CERT_CN_INVALID |
+                         SECURITY_FLAG_IGNORE_CERT_DATE_INVALID |
+                         SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE;
+        WinHttpSetOption(req.get(), WINHTTP_OPTION_SECURITY_FLAGS, &secFlags, sizeof(secFlags));
+    }
     const DWORD bodyLen = static_cast<DWORD>(opts.body.size());
     void* bodyPtr = bodyLen > 0 ? const_cast<char*>(opts.body.data()) : WINHTTP_NO_REQUEST_DATA;
     const wchar_t* hdrs = (opts.headers && opts.headers[0]) ? opts.headers : WINHTTP_NO_ADDITIONAL_HEADERS;

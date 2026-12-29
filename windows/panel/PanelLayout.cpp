@@ -65,16 +65,17 @@ ShareTab loadShareTab() {
     wchar_t buf[32]{};
     DWORD sz = sizeof buf;
     if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\TailRemote", L"ShareTab", RRF_RT_REG_SZ, nullptr, buf, &sz) ==
-            ERROR_SUCCESS &&
-        _wcsicmp(buf, L"direct") == 0)
-        return ShareTab::Direct;
+            ERROR_SUCCESS) {
+        if (_wcsicmp(buf, L"direct") == 0) return ShareTab::Direct;
+        if (_wcsicmp(buf, L"public") == 0) return ShareTab::Public;
+    }
     return ShareTab::Tailscale;
 }
 
 void saveShareTab(ShareTab tab) {
     if (panel::isIsolated())
         return;
-    const wchar_t *val = tab == ShareTab::Direct ? L"direct" : L"tailscale";
+    const wchar_t *val = tab == ShareTab::Public ? L"public" : tab == ShareTab::Direct ? L"direct" : L"tailscale";
     RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\TailRemote", L"ShareTab", REG_SZ, val,
                     DWORD((wcslen(val) + 1) * sizeof(wchar_t)));
 }
@@ -97,6 +98,9 @@ float desiredCardHeight() {
         if (!model.url.empty())
             return 120.0f;
         return (isTailscaleHttpsRequired() || isTailscaleUnexpectedError()) ? 114.0f : 72.0f;
+    }
+    if (shareTab == ShareTab::Public) {
+        return pubHostError.empty() ? 62.0f : 84.0f;
     }
     if (model.directEnabled)
         return model.directError.empty() ? 182.0f : 224.0f;
@@ -144,7 +148,8 @@ void startCardAnimation() {
         layout();
     }
     float targetT = model.directEnabled ? 1.0f : 0.0f;
-    bool needAnim = std::fabs(tabAnim - (shareTab == ShareTab::Direct ? 1.f : 0.f)) >= 0.01f || std::fabs(targetCardH - currentCardH) >= 0.5f || std::fabs(targetT - toggleAnim) >= 0.01f;
+    float tabTarget = shareTab == ShareTab::Public ? 2.f : shareTab == ShareTab::Direct ? 1.f : 0.f;
+    bool needAnim = std::fabs(tabAnim - tabTarget) >= 0.01f || std::fabs(targetCardH - currentCardH) >= 0.5f || std::fabs(targetT - toggleAnim) >= 0.01f;
     if (window && needAnim) {
         if (animQpcFreq.QuadPart == 0)
             QueryPerformanceFrequency(&animQpcFreq);
@@ -158,6 +163,7 @@ void startCardAnimation() {
     }
 }
 
+static int pubTotalBottomDip = 480;
 bool compact() { return width < 448; }
 int deviceTop() { return 82 + int(std::round(currentCardH)) + 44; }
 int devicesCardHeight() {
@@ -166,6 +172,8 @@ int devicesCardHeight() {
     return int(peers.size()) * kRowH + 2;
 }
 int totalContentHeight() {
+    if (shareTab == ShareTab::Public)
+        return std::max(1, pubTotalBottomDip - kHeaderH);
     // Content spans from y = kHeaderH to bottom of My Devices card + 16dip bottom padding.
     return (deviceTop() + devicesCardHeight() + 16) - kHeaderH;
 }
@@ -181,6 +189,30 @@ void layoutDevices() {
     putScrollable(EmptyLabel, 36, deviceTop() + 12, width - 72, 32);
 }
 
+void syncPublicEdits() {
+    const bool showPub = (shareTab == ShareTab::Public);
+    auto placeEdit = [&](HWND h, const RECT &rc) {
+        if (!h) return;
+        if (!showPub || IsRectEmpty(&rc) || rc.top < px(kHeaderH) || rc.bottom > px(height - kFooterH)) {
+            ShowWindow(h, SW_HIDE);
+            return;
+        }
+        SetWindowPos(h, nullptr, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        ShowWindow(h, SW_SHOWNOACTIVATE);
+    };
+    auto padBox = [&](const RECT &boxRc) -> RECT {
+        if (IsRectEmpty(&boxRc)) return RECT{};
+        int padX = px(8), padY = px(6);
+        return RECT{boxRc.left + padX, boxRc.top + padY, boxRc.right - padX, boxRc.bottom - padY};
+    };
+    placeEdit(pubHostPwHwnd, padBox(pubHostPwBoxRect));
+    placeEdit(pubRemoteIdHwnd, padBox(pubRemoteIdBoxRect));
+    placeEdit(pubRemotePwHwnd, padBox(pubRemotePwBoxRect));
+    placeEdit(pubServerUrlHwnd, padBox(pubServerUrlBoxRect));
+    placeEdit(pubServerKeyHwnd, padBox(pubServerKeyBoxRect));
+}
+
 void layout() {
     RECT r{};
     GetClientRect(window, &r);
@@ -188,16 +220,17 @@ void layout() {
     height = std::max(380, MulDiv(r.bottom, 9600, dpi * textScale));
     scrollY = std::clamp(scrollY, 0, maxContentScroll());
 
-    // Fixed header: Left status | Center segmented Tailscale/LAN tabs | Right minimize & close
-    constexpr int kSegW = 178, kSegH = 26;
+    // Fixed header: Left status | Center segmented Tailscale/LAN/Public tabs | Right minimize & close
+    constexpr int kSegW = 248, kSegH = 26;
     constexpr int statusX = 16;
     int segX = (width - kSegW) / 2;
     float stateTw = measureTextWidth(controls[StatusLabel].text, fmtSemiBold.Get()) / (float(dpi * textScale) / 9600.0f);
-    int maxStateW = std::max(68, segX - statusX - 10);
-    int statePillW = std::clamp(int(std::ceil(stateTw)) + 34, 68, std::min(compact() ? 104 : 124, maxStateW));
+    int maxStateW = std::max(56, segX - statusX - 10);
+    int statePillW = std::clamp(int(std::ceil(stateTw)) + 34, 56, std::min(compact() ? 96 : 114, maxStateW));
     put(StatusLabel, statusX, 12, statePillW, 25);
-    put(TabTailscale, segX + 2, 13, 86, kSegH - 4);
-    put(TabDirect, segX + 90, 13, 86, kSegH - 4);
+    put(TabTailscale, segX + 2, 13, 80, kSegH - 4);
+    put(TabDirect, segX + 84, 13, 80, kSegH - 4);
+    put(TabPublic, segX + 166, 13, 80, kSegH - 4);
     put(WinMinBtn, width - 82, 8, 36, 32);
     put(WinCloseBtn, width - 44, 8, 36, 32);
 
@@ -246,6 +279,70 @@ void layout() {
     putScrollable(DirQrBtn, width - 36 - 88, cardTop + 78 + dirErrShift, 88, 88);
 
     layoutDevices();
+    if (shareTab == ShareTab::Public) {
+        int innerX = 36;
+        int innerW = std::max(200, width - 72);
+        int btnW = 76;
+        int pwW = std::clamp((innerW - btnW - 16) * 35 / 100, 100, 148);
+        int btnX = width - 36 - btnW;
+        int pwX = btnX - 8 - pwW;
+        int idW = std::max(90, pwX - 8 - innerX);
+
+        int c1Top = 82;
+        int c1H = pubHostError.empty() ? 62 : 84;
+        pubThisDeviceRect = box(20, c1Top - MulDiv(scrollY, 9600, dpi * textScale), width - 40, c1H);
+        pubHostPwBoxRect = box(pwX, c1Top + 14 - MulDiv(scrollY, 9600, dpi * textScale), pwW, 34);
+        putScrollable(PubHostActionBtn, btnX, c1Top + 14, btnW, 34);
+
+        int c2TitleY = c1Top + c1H + 16;
+        int c2Top = c2TitleY + 24;
+        int c2H = pubViewerError.empty() ? 96 : 116;
+        pubConnectCardRect = box(20, c2Top - MulDiv(scrollY, 9600, dpi * textScale), width - 40, c2H);
+        pubRemoteIdBoxRect = box(innerX, c2Top + 14 - MulDiv(scrollY, 9600, dpi * textScale), idW, 34);
+        pubRemotePwBoxRect = box(pwX, c2Top + 14 - MulDiv(scrollY, 9600, dpi * textScale), pwW, 34);
+        putScrollable(PubConnectBtn, btnX, c2Top + 14, btnW, 34);
+        int pasteY = c2Top + 14 + 34 + 8 + (pubViewerError.empty() ? 0 : 20);
+        putScrollable(PubPasteBtn, btnX, pasteY, btnW, 28);
+
+        int c3TitleY = c2Top + c2H + 16;
+        putScrollable(PubRefreshBtn, width - 20 - 68, c3TitleY - 2, 68, 22);
+        int c3Top = c3TitleY + 24;
+        int c3H = !pubRemoveId.empty() ? 56 : pubPeers.empty() ? 52 : int(pubPeers.size()) * 52;
+        pubDevicesCardRect = box(20, c3Top - MulDiv(scrollY, 9600, dpi * textScale), width - 40, c3H);
+        if (!pubRemoveId.empty()) {
+            putScrollable(PubRemoveCancelBtn, width - 36 - 68, c3Top + 14, 68, 28);
+            putScrollable(PubRemoveConfirmBtn, width - 36 - 68 - 8 - 68, c3Top + 14, 68, 28);
+            pubPeerConnectRects.clear();
+            pubPeerRemoveRects.clear();
+        } else {
+            putScrollable(PubRemoveConfirmBtn, 0, 0, 0, 0);
+            putScrollable(PubRemoveCancelBtn, 0, 0, 0, 0);
+            pubPeerConnectRects.resize(pubPeers.size());
+            pubPeerRemoveRects.resize(pubPeers.size());
+            for (size_t i = 0; i < pubPeers.size(); ++i) {
+                int ry = c3Top + int(i) * 52 + 12 - MulDiv(scrollY, 9600, dpi * textScale);
+                pubPeerConnectRects[i] = box(width - 36 - 72, ry, 72, 28);
+                pubPeerRemoveRects[i] = box(width - 36 - 72 - 8 - 64, ry, 64, 28);
+            }
+        }
+
+        int c4TitleY = c3Top + c3H + 16;
+        int c4Top = c4TitleY + 24;
+        int c4H = 196;
+        pubServerCardRect = box(20, c4Top - MulDiv(scrollY, 9600, dpi * textScale), width - 40, c4H);
+        putScrollable(PubToggle, width - 36 - 42, c4Top + 13, 42, 24);
+        pubServerUrlBoxRect = box(innerX, c4Top + 50 - MulDiv(scrollY, 9600, dpi * textScale), innerW, 30);
+        pubServerKeyBoxRect = box(innerX, c4Top + 88 - MulDiv(scrollY, 9600, dpi * textScale), innerW, 30);
+        putScrollable(PubInsecureTls, innerX, c4Top + 126, innerW, 22);
+        putScrollable(PubSaveBtn, (width - 140) / 2, c4Top + 154, 140, 30);
+        pubTotalBottomDip = c4Top + c4H + 16;
+    } else {
+        pubThisDeviceRect = pubConnectCardRect = pubDevicesCardRect = pubServerCardRect = RECT{};
+        pubHostPwBoxRect = pubRemoteIdBoxRect = pubRemotePwBoxRect = pubServerUrlBoxRect = pubServerKeyBoxRect = RECT{};
+        pubPeerConnectRects.clear();
+        pubPeerRemoveRects.clear();
+    }
+    syncPublicEdits();
 
     // Fixed footer: measure checkbox widths dynamically for right alignment.
     float scaleF = float(dpi * textScale) / 9600.0f;
@@ -282,6 +379,21 @@ void layout() {
 
 void fonts() {
     initThemeFonts();
+    if (pubEditFont) { DeleteObject(pubEditFont); pubEditFont = nullptr; }
+    if (pubMonoFont) { DeleteObject(pubMonoFont); pubMonoFont = nullptr; }
+    int fh = -MulDiv(13, dpi * textScale, 7200);
+    pubEditFont = CreateFontW(fh, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                              DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    pubMonoFont = CreateFontW(fh, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                              FIXED_PITCH | FF_MODERN, L"Consolas");
+    for (HWND h : {pubHostPwHwnd, pubRemoteIdHwnd, pubRemotePwHwnd}) {
+        if (h && pubMonoFont) SendMessageW(h, WM_SETFONT, WPARAM(pubMonoFont), TRUE);
+    }
+    for (HWND h : {pubServerUrlHwnd, pubServerKeyHwnd}) {
+        if (h && pubEditFont) SendMessageW(h, WM_SETFONT, WPARAM(pubEditFont), TRUE);
+    }
 }
 
 namespace {
@@ -292,6 +404,7 @@ struct RenderCache {
     ShareTab shareTab = ShareTab::Tailscale;
     bool tsActive = false;
     bool dirActive = false;
+    bool pubActive = false;
     bool directError = false;
     bool directEnabled = false;
     bool errHint = false;
@@ -477,19 +590,68 @@ void render(bool forceLayout) {
         invalidateControl(DirToggle);
     }
 
+    if (shareTab == ShareTab::Public) {
+        if (!pubHostPwFocused) {
+            std::wstring nextPw = tv::i18n::toWide(model.publicEffectivePassword);
+            if (nextPw != pubHostPw) {
+                pubHostPw = nextPw;
+                if (pubHostPwHwnd) SetWindowTextW(pubHostPwHwnd, pubHostPw.c_str());
+            }
+        }
+        pubHostError = model.publicError;
+        if (!pubServerDirty) {
+            std::wstring nextUrl = tv::i18n::toWide(model.publicServerUrl);
+            std::wstring nextKey = tv::i18n::toWide(model.publicServerKey);
+            if (nextUrl != pubServerUrl) {
+                pubServerUrl = nextUrl;
+                if (pubServerUrlHwnd) SetWindowTextW(pubServerUrlHwnd, pubServerUrl.c_str());
+            }
+            if (nextKey != pubServerKey) {
+                pubServerKey = nextKey;
+                if (pubServerKeyHwnd) SetWindowTextW(pubServerKeyHwnd, pubServerKey.c_str());
+            }
+            pubInsecureTls = model.publicInsecureTls;
+        }
+    }
+
+    const bool showPub = (shareTab == ShareTab::Public);
+    showIfChanged(PubHostActionBtn, showPub);
+    showIfChanged(PubConnectBtn, showPub);
+    showIfChanged(PubPasteBtn, showPub);
+    showIfChanged(PubRefreshBtn, showPub);
+    showIfChanged(PubToggle, showPub);
+    showIfChanged(PubInsecureTls, showPub);
+    showIfChanged(PubSaveBtn, showPub);
+    showIfChanged(PubRemoveConfirmBtn, showPub && !pubRemoveId.empty());
+    showIfChanged(PubRemoveCancelBtn, showPub && !pubRemoveId.empty());
+
+    enableIfChanged(PubHostActionBtn, showPub && !pubBusy);
+    enableIfChanged(PubConnectBtn, showPub && !pubBusy);
+    enableIfChanged(PubPasteBtn, showPub && !pubBusy);
+    enableIfChanged(PubRefreshBtn, showPub && !pubPeersLoading);
+    enableIfChanged(PubToggle, showPub && !pubBusy);
+    enableIfChanged(PubInsecureTls, showPub && !pubBusy);
+    enableIfChanged(PubSaveBtn, showPub && !pubBusy);
+    enableIfChanged(PubRemoveConfirmBtn, showPub && !pubRemoveId.empty());
+    enableIfChanged(PubRemoveCancelBtn, showPub && !pubRemoveId.empty());
+
     const bool tsActive = !model.url.empty() && model.networkError.empty();
     const bool dirActive = model.directEnabled && model.directError.empty();
+    const bool pubActive = model.publicEnabled && model.publicStatus == "connected";
     if (!c.initialized || shareTab != c.shareTab || tsActive != c.tsActive)
         invalidateControl(TabTailscale);
     if (!c.initialized || shareTab != c.shareTab || dirActive != c.dirActive)
         invalidateControl(TabDirect);
+    if (!c.initialized || shareTab != c.shareTab || pubActive != c.pubActive)
+        invalidateControl(TabPublic);
     if (shareTab != c.shareTab)
         needLayout = true;
     c.shareTab = shareTab;
     c.tsActive = tsActive;
     c.dirActive = dirActive;
+    c.pubActive = pubActive;
 
-    const bool online = tsActive || dirActive;
+    const bool online = tsActive || dirActive || pubActive;
     const std::wstring nextState = !hasFetched         ? T(tv::i18n::Key::StatusStarting)
                                    : !online           ? T(tv::i18n::Key::StatusOffline)
                                    : !model.displays   ? T(tv::i18n::Key::StatusNoDisplay)
@@ -504,7 +666,11 @@ void render(bool forceLayout) {
 
     if (controls.size() != FirstPeer + peers.size())
         controls.resize(FirstPeer + peers.size());
-    const bool emptyVisible = peers.empty();
+    showIfChanged(SectionLabel, !showPub);
+    showIfChanged(PeersTitle, !showPub);
+    for (size_t i = 0; i < peers.size(); ++i)
+        showIfChanged(FirstPeer + int(i), !showPub);
+    const bool emptyVisible = !showPub && peers.empty();
     const std::wstring emptyText = (!hasFetched && discovering)
         ? T(tv::i18n::Key::DevicesLooking)
         : T(stalePeers ? tv::i18n::Key::DevicesLoadFailed : tv::i18n::Key::DevicesEmpty);

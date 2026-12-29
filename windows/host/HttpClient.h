@@ -12,6 +12,7 @@ struct RequestOptions {
     const wchar_t* headers = nullptr;
     std::string_view body{};
     bool secure = false;
+    bool insecureTls = false;
     bool followRedirects = false;
     size_t maxBytes = 2 * 1024 * 1024;
     const wchar_t* responseHeaderName = nullptr;

@@ -202,7 +202,7 @@ enum {
     TR_PANEL_MAX_W     = 560,
     TR_PANEL_DEFAULT_H = 532,
     TR_PANEL_MIN_H     = 448,
-    TR_PANEL_MAX_H     = 680,
+    TR_PANEL_MAX_H     = 800,
     TR_SHADOW_PAD      = 34,
     TR_OUTER_MARGIN    = 18,
     TR_CARD_RADIUS     = 14,
@@ -239,6 +239,8 @@ typedef enum {
     TR_HIT_DIRECT_COPY,
     TR_HIT_DIRECT_ROTATE,
     TR_HIT_DIRECT_QR,
+    TR_HIT_PUBLIC_HOST_PW,
+    TR_HIT_PUBLIC_HOST_SAVE,
     TR_HIT_PUBLIC_REMOTE_ID,
     TR_HIT_PUBLIC_ACCESS,
     TR_HIT_PUBLIC_PEER,
@@ -246,10 +248,10 @@ typedef enum {
     TR_HIT_PUBLIC_PEER_REMOVE,
     TR_HIT_PUBLIC_REFRESH,
     TR_HIT_PUBLIC_CONNECT,
+    TR_HIT_PUBLIC_PASTE,
     TR_HIT_PUBLIC_TOGGLE,
     TR_HIT_PUBLIC_SERVER_URL,
     TR_HIT_PUBLIC_SERVER_KEY,
-    TR_HIT_PUBLIC_PASSWORD,
     TR_HIT_PUBLIC_INSECURE_TLS,
     TR_HIT_PUBLIC_SAVE,
     TR_HIT_PUBLIC_COPY,
@@ -301,19 +303,23 @@ typedef struct {
     tr_rect_t direct_rotate;
     tr_rect_t direct_qr;
     /* Public Server tab controls */
+    double public_host_title_y;
+    tr_rect_t public_host_card;
+    tr_rect_t public_host_id_box;
+    tr_rect_t public_host_pw_box;
     tr_rect_t public_connect_card;
     tr_rect_t public_remote_id_box, public_access_box;
     tr_rect_t public_connect_btn;
+    tr_rect_t public_paste_btn;
+    double public_paste_row_y;
     double public_viewer_error_y;
     tr_rect_t public_refresh_btn;
     double public_server_title_y;
     tr_rect_t public_toggle;
     tr_rect_t public_server_box;
     tr_rect_t public_key_box;
-    tr_rect_t public_password_box;
     tr_rect_t public_insecure_hit;
     tr_rect_t public_insecure_box;
-    double public_identity_y;
     tr_rect_t public_save_btn;
     tr_rect_t public_copy_btn;
     tr_rect_t public_remove_card;
@@ -356,6 +362,10 @@ tr_rect_t tr_panel_public_peer_connect_btn_rect(const tr_rect_t *row);
 double tr_panel_max_scroll(const tr_layout_t *l, size_t peer_count);
 tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
                            double scroll_y, double x, double y);
+bool tr_panel_parse_public_info(const char *text,
+                                char *out_id, size_t id_cap,
+                                char *out_pw, size_t pw_cap,
+                                char *out_url, size_t url_cap);
 
 void tr_panel_set_color(const tr_gfx_t *g, cairo_t *cr, tr_rgba_t c);
 void tr_panel_path_rounded_rect(const tr_gfx_t *g, cairo_t *cr,
@@ -386,6 +396,8 @@ void tr_panel_draw_checkbox(const tr_gfx_t *g, cairo_t *cr, tr_rect_t r,
                             bool checked, bool hovered, const tr_palette_t *pal);
 void tr_panel_draw_icon_refresh(const tr_gfx_t *g, cairo_t *cr,
                                 double cx, double cy, tr_rgba_t col);
+void tr_panel_draw_icon_check(const tr_gfx_t *g, cairo_t *cr,
+                               double cx, double cy, tr_rgba_t col);
 void tr_panel_draw_icon_trash(const tr_gfx_t *g, cairo_t *cr,
                               double cx, double cy, tr_rgba_t col);
 void tr_panel_draw_icon_device(const tr_gfx_t *g, cairo_t *cr,

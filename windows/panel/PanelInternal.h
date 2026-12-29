@@ -1,5 +1,6 @@
 #pragma once
 #include "Model.h"
+#include "PublicNetwork.h"
 #include "I18n.h"
 #include "RenderTargetPolicy.h"
 #include "updater/Updater.h"
@@ -51,7 +52,8 @@ constexpr UINT fetched = WM_APP + 1, discovered = WM_APP + 2, serviceDone = WM_A
                directToggleStepDone = WM_APP + 8, vddStageMsg = WM_APP + 9, vddInstallDone = WM_APP + 10,
                triggerManualUpdateCheck = WM_APP + 20,
                triggerSilentUpdateCheck = WM_APP + 21, uiaActivateMsg = WM_APP + 22,
-               wakeDone = WM_APP + 23;
+               wakeDone = WM_APP + 23, publicDone = WM_APP + 24,
+               publicPeersDone = WM_APP + 25, publicConnectDone = WM_APP + 26;
 
 enum ID {
     QR = 10,
@@ -60,6 +62,7 @@ enum ID {
     RemoteUnlock = 15,
     TabTailscale = 20,
     TabDirect = 21,
+    TabPublic = 34,
     DirToggle = 22,
     DirPortPill = 23,
     DirAddrCombo = 24,
@@ -72,21 +75,37 @@ enum ID {
     TsOpenConsole = 31,
     TsCopyAiBtn = 32,
     DirCopyAiBtn = 33,
+    PubHostActionBtn = 35,
+    PubConnectBtn = 36,
+    PubPasteBtn = 37,
+    PubRefreshBtn = 38,
+    PubToggle = 39,
+    PubInsecureTls = 40,
+    PubSaveBtn = 41,
+    PubRemoveConfirmBtn = 42,
+    PubRemoveCancelBtn = 43,
     StatusLabel, SectionLabel, HostLabel, HintLabel, DirectTitle, DirectSubtitle, NoInterface,
     PeersTitle, EmptyLabel, FirstPeer
+};
+enum PublicEditID {
+    PubHostPwEdit = 201,
+    PubRemoteIdEdit = 202,
+    PubRemotePwEdit = 203,
+    PubServerUrlEdit = 204,
+    PubServerKeyEdit = 205
 };
 enum PortPopID { PortEdit = 151, PortApply = 152 };
 enum VddID { VddInstall = 301, VddCancel = 302 };
 
-enum class ShareTab { Tailscale, Direct };
+enum class ShareTab { Tailscale, Direct, Public };
 
 constexpr int kRowH = 56;
 constexpr int kHeaderH = 48;
 constexpr int kFooterH = 46;
 constexpr int kDefaultW = 520;
 constexpr int kMinH = 400;
-constexpr int kMaxAutoH = 620;
-constexpr int kMaxH = 680;
+constexpr int kMaxAutoH = 740;
+constexpr int kMaxH = 800;
 
 struct ThemeState {
     ComPtr<ID2D1Factory> d2dFactory;

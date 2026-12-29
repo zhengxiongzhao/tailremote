@@ -200,7 +200,7 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad server key", http.StatusForbidden)
 		return
 	}
-	if s.limited(r) {
+	if s.limited("reg", r) {
 		http.Error(w, "too many attempts", http.StatusTooManyRequests)
 		return
 	}
@@ -209,7 +209,7 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 	stored, seen := s.known[id]
 	if seen && !equal(stored.SecretHash, sha(secret)) {
 		s.mu.Unlock()
-		s.fail(r)
+		s.fail("reg", r)
 		http.Error(w, "device ID is registered with another secret", http.StatusForbidden)
 		return
 	}
@@ -288,33 +288,47 @@ func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+			if parsed := net.ParseIP(realIP); parsed != nil {
+				return parsed.String()
+			}
+		}
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			first, _, _ := strings.Cut(xff, ",")
+			if parsed := net.ParseIP(strings.TrimSpace(first)); parsed != nil {
+				return parsed.String()
+			}
+		}
 	}
 	return host
 }
 
-func (s *Server) limited(r *http.Request) bool {
+func (s *Server) limited(bucket string, r *http.Request) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f := s.fails[clientIP(r)]
+	key := bucket + ":" + clientIP(r)
+	f := s.fails[key]
 	if f == nil {
 		return false
 	}
 	if time.Since(f.since) > failWindow {
-		delete(s.fails, clientIP(r))
+		delete(s.fails, key)
 		return false
 	}
 	return f.n >= maxFails
 }
 
-func (s *Server) fail(r *http.Request) {
+func (s *Server) fail(bucket string, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ip := clientIP(r)
-	f := s.fails[ip]
+	key := bucket + ":" + clientIP(r)
+	f := s.fails[key]
 	if f == nil || time.Since(f.since) > failWindow {
 		f = &failCount{since: time.Now()}
-		s.fails[ip] = f
+		s.fails[key] = f
 	}
 	f.n++
 }
@@ -368,7 +382,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(code)
 		fmt.Fprintf(w, loginPage, id, msg)
 	}
-	if s.limited(r) {
+	if s.limited("login", r) {
 		deny(http.StatusTooManyRequests, "Too many attempts. Try again in a minute.")
 		return
 	}
@@ -381,7 +395,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		(dev.tempPwHash != "" && equal(pwHash, dev.tempPwHash)))
 	// Offline and wrong-password cases share one message so device IDs cannot be probed.
 	if !ok {
-		s.fail(r)
+		s.fail("login", r)
 		deny(http.StatusUnauthorized, "Device offline or wrong credentials.")
 		return
 	}

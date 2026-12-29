@@ -420,6 +420,23 @@ static bool fetch_local_status_port(uint16_t port, tr_panel_state_t *st) {
         snprintf(st->direct_error, sizeof(st->direct_error), "%s", derr ? derr : "");
     }
 
+    const tr_jv_t *pub = tr_jv_get(root, "public");
+    if (tr_jv_is_obj(pub)) {
+        st->public_enabled = tr_jv_bool(tr_jv_get(pub, "enabled"), false);
+        const char *pstat = tr_jv_str(tr_jv_get(pub, "status"), "stopped");
+        const char *perr = tr_jv_str(tr_jv_get(pub, "error"), "");
+        snprintf(st->public_error, sizeof(st->public_error), "%s", perr ? perr : "");
+        if (!st->public_enabled || strcmp(pstat, "stopped") == 0) {
+            st->public_status = TR_PUBLIC_STOPPED;
+        } else if (strcmp(pstat, "online") == 0) {
+            st->public_status = TR_PUBLIC_ONLINE;
+        } else if (strcmp(pstat, "error") == 0) {
+            st->public_status = TR_PUBLIC_ERROR;
+        } else {
+            st->public_status = TR_PUBLIC_CONNECTING;
+        }
+    }
+
     const tr_jv_t *upd = tr_jv_get(root, "update");
     const char *ver = tr_jv_str(tr_jv_get(upd, "current"), NULL);
     if (ver && ver[0]) snprintf(st->version, sizeof(st->version), "%s", ver);
@@ -486,6 +503,47 @@ bool tr_panel_post_local_direct(uint16_t port, const char *json_body, tr_panel_s
     const char *dtok = tr_jv_str(tr_jv_get(root, "token"), NULL);
     if (dtok) snprintf(st->direct_token, sizeof(st->direct_token), "%s", dtok);
     st->direct_error[0] = '\0';
+    tr_json_free(root);
+    return true;
+}
+
+bool tr_panel_post_local_public(uint16_t port, const char *json_body, tr_panel_state_t *st,
+                                char *err_out, size_t err_cap) {
+    if (err_out && err_cap > 0) err_out[0] = '\0';
+    if (port == 0) return false;
+
+    char buf[4096];
+    const char *body = NULL;
+    size_t blen = 0;
+    int status = 0;
+    if (!tr_panel_local_http_request(port, "POST", "/api/public", json_body, 2500,
+                                     buf, sizeof(buf), &body, &blen, &status)) {
+        return false;
+    }
+    tr_jv_t *root = (body && blen > 0) ? tr_json_parse(body, blen) : NULL;
+    if (status != 200) {
+        if (err_out && err_cap > 0 && tr_jv_is_obj(root)) {
+            const char *e = tr_jv_str(tr_jv_get(root, "error"), NULL);
+            if (e && e[0]) snprintf(err_out, err_cap, "%s", e);
+        }
+        tr_json_free(root);
+        return false;
+    }
+    if (st && tr_jv_is_obj(root)) {
+        st->public_enabled = tr_jv_bool(tr_jv_get(root, "enabled"), false);
+        const char *pstat = tr_jv_str(tr_jv_get(root, "status"), "stopped");
+        const char *perr = tr_jv_str(tr_jv_get(root, "error"), "");
+        snprintf(st->public_error, sizeof(st->public_error), "%s", perr ? perr : "");
+        if (!st->public_enabled || strcmp(pstat, "stopped") == 0) {
+            st->public_status = TR_PUBLIC_STOPPED;
+        } else if (strcmp(pstat, "online") == 0) {
+            st->public_status = TR_PUBLIC_ONLINE;
+        } else if (strcmp(pstat, "error") == 0) {
+            st->public_status = TR_PUBLIC_ERROR;
+        } else {
+            st->public_status = TR_PUBLIC_CONNECTING;
+        }
+    }
     tr_json_free(root);
     return true;
 }
@@ -650,28 +708,10 @@ static void refresh_public_state(tr_panel_state_t *st) {
 
     if (st->share_tab == TR_TAB_PUBLIC) refresh_public_peers(st, &pub);
     st->public_error[0] = '\0';
-    st->public_enabled = false;
+    st->public_enabled = pub.enabled;
     st->public_status = TR_PUBLIC_STOPPED;
 
-    if (tr_proc_find_in_path("systemctl")) {
-        const char *argv[] = { "systemctl", "--user", "is-active", "tailremote-public.service", NULL };
-        char *out = NULL;
-        int code = -1;
-        if (tr_proc_capture(argv, 400, 128, false, &out, NULL, &code) == 0 && out) {
-            if (strncmp(out, "active", 6) == 0) {
-                st->public_enabled = true;
-                st->public_status = TR_PUBLIC_ONLINE;
-            } else if (strncmp(out, "activating", 10) == 0) {
-                st->public_enabled = true;
-                st->public_status = TR_PUBLIC_CONNECTING;
-            } else if (strncmp(out, "failed", 6) == 0) {
-                st->public_status = TR_PUBLIC_ERROR;
-                snprintf(st->public_error, sizeof(st->public_error), "Public agent failed");
-            }
-        }
-        free(out);
-    }
-    if (st->public_status == TR_PUBLIC_STOPPED && tr_proc_find_in_path("pgrep")) {
+    if (tr_proc_find_in_path("pgrep")) {
         const char *argv[] = { "pgrep", "-x", "tailremote-agent", NULL };
         char *out = NULL;
         int code = -1;
@@ -790,7 +830,9 @@ void tr_panel_merge_live_state(tr_panel_state_t *dst, const tr_panel_state_t *sr
     if (!dst->public_dirty) {
         snprintf(dst->public_server_url, sizeof(dst->public_server_url), "%s", src->public_server_url);
         snprintf(dst->public_server_key, sizeof(dst->public_server_key), "%s", src->public_server_key);
-        snprintf(dst->public_password, sizeof(dst->public_password), "%s", src->public_password);
+        if (dst->focus != TR_FOCUS_PUBLIC_HOST_PW) {
+            snprintf(dst->public_password, sizeof(dst->public_password), "%s", src->public_password);
+        }
         dst->public_insecure_tls = src->public_insecure_tls;
     }
 

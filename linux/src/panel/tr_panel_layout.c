@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 tr_rgba_t tr_panel_rgba_make(double r, double g, double b, double a) {
@@ -210,16 +211,16 @@ int tr_panel_compute_shadow_pad(bool compositor_sized, bool server_decorations, 
 void tr_panel_preferred_size(const tr_panel_state_t *st, int *out_w, int *out_h) {
     int w = TR_PANEL_DEFAULT_W;
     if (st && st->share_tab == TR_TAB_PUBLIC) {
-        bool has_id = (st->public_device_id[0] != '\0' || st->public_device_pw[0] != '\0');
-        int connect_h = (has_id ? 108 : 62) + (st->public_viewer_error[0] ? 20 : 0);
+        int host_h = 62;
+        int connect_h = 96 + (st->public_viewer_error[0] ? 20 : 0);
         int peers_h = 72;
         if (st->public_peer_count > 0) {
             int rows = st->public_peer_count;
             if (rows > 16) rows = 16;
             peers_h = rows * TR_PEER_ROW_H + 2 * TR_PEERS_PAD_Y;
         }
-        int share_h = 259;
-        int h = 80 + connect_h + 16 + 26 + peers_h + 18 + 24 + share_h + 14 + TR_FOOTER_H;
+        int share_h = 225;
+        int h = 80 + host_h + 16 + 24 + connect_h + 16 + 26 + peers_h + 18 + 24 + share_h + 14 + TR_FOOTER_H;
         if (h < TR_PANEL_MIN_H) h = TR_PANEL_MIN_H;
         if (h > TR_PANEL_MAX_H) h = TR_PANEL_MAX_H;
         if (out_w) *out_w = w;
@@ -286,33 +287,37 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
     double qr_sz = (double)TR_QR_SIZE;
     if (st && st->share_tab == TR_TAB_PUBLIC) {
         double cpad_x = 14.0;
-        double cy_card = share_y;
-        bool has_id = (st->public_device_id[0] != '\0' || st->public_device_pw[0] != '\0');
+        double cbtn_w = 68.0;
+        double gap = 6.0;
+        double vfield_w = (cw - 2.0 * cpad_x - cbtn_w - 2.0 * gap) * 0.5;
+        if (vfield_w < 60.0) vfield_w = 60.0;
+
+        l->public_host_title_y = oy + 54.0;
+        l->public_host_card = (tr_rect_t){ ox + m, share_y, cw, 62.0 };
+        double hrow_y = l->public_host_card.y + 14.0;
+        l->public_host_id_box = (tr_rect_t){ ox + m + cpad_x, hrow_y, vfield_w, 34.0 };
+        l->public_host_pw_box = (tr_rect_t){ ox + m + cpad_x + vfield_w + gap, hrow_y, vfield_w, 34.0 };
+        l->public_copy_btn = (tr_rect_t){
+            l->public_host_card.x + l->public_host_card.w - cpad_x - cbtn_w,
+            hrow_y, cbtn_w, 34.0
+        };
+
+        l->share_title_y = l->public_host_card.y + l->public_host_card.h + 16.0;
+        double cy_card = l->share_title_y + 24.0;
         bool has_verr = (st->public_viewer_error[0] != '\0');
-        double connect_h = (has_id ? 108.0 : 62.0) + (has_verr ? 20.0 : 0.0);
+        double connect_h = 96.0 + (has_verr ? 20.0 : 0.0);
         l->public_connect_card = (tr_rect_t){ ox + m, cy_card, cw, connect_h };
-        if (has_id) {
-            l->public_identity_y = cy_card + 14.0;
-            l->public_copy_btn = (tr_rect_t){
-                l->public_connect_card.x + l->public_connect_card.w - cpad_x - 92.0,
-                cy_card + 10.0, 92.0, 28.0
-            };
-        } else {
-            l->public_identity_y = 0.0;
-            l->public_copy_btn = (tr_rect_t){ 0.0, 0.0, 0.0, 0.0 };
-        }
-        double cbtn_w = 88.0;
-        double gap = 8.0;
-        double row_y = cy_card + (has_id ? 60.0 : 14.0);
-        double field_w = (cw - 2.0 * cpad_x - cbtn_w - 2.0 * gap) * 0.5;
-        if (field_w < 60.0) field_w = 60.0;
-        l->public_remote_id_box = (tr_rect_t){ ox + m + cpad_x, row_y, field_w, 34.0 };
-        l->public_access_box = (tr_rect_t){ ox + m + cpad_x + field_w + gap, row_y, field_w, 34.0 };
+        double row_y = cy_card + 14.0;
+        l->public_remote_id_box = (tr_rect_t){ ox + m + cpad_x, row_y, vfield_w, 34.0 };
+        l->public_access_box = (tr_rect_t){ ox + m + cpad_x + vfield_w + gap, row_y, vfield_w, 34.0 };
         l->public_connect_btn = (tr_rect_t){
             l->public_connect_card.x + l->public_connect_card.w - cpad_x - cbtn_w,
             row_y, cbtn_w, 34.0
         };
         l->public_viewer_error_y = row_y + 40.0;
+        double paste_y = row_y + 34.0 + 8.0 + (has_verr ? 20.0 : 0.0);
+        l->public_paste_row_y = paste_y;
+        l->public_paste_btn = (tr_rect_t){ l->public_connect_btn.x, paste_y, cbtn_w, 28.0 };
 
         l->peers_title_y = l->public_connect_card.y + l->public_connect_card.h + 16.0;
         l->public_refresh_btn = (tr_rect_t){ ox + m + cw - 68.0, l->peers_title_y - 1.0, 68.0, 22.0 };
@@ -324,7 +329,7 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
 
         l->public_server_title_y = l->peers_card.y + l->peers_card.h + 18.0;
         double pcard_y = l->public_server_title_y + 24.0;
-        double pcard_h = 259.0;
+        double pcard_h = 225.0;
         l->share_card = (tr_rect_t){ ox + m, pcard_y, cw, pcard_h };
         l->public_toggle = (tr_rect_t){
             l->share_card.x + l->share_card.w - pad - 38.0,
@@ -337,12 +342,15 @@ void tr_panel_compute_layout(int w, int h, const tr_panel_state_t *st, tr_layout
         if (fw < 120.0) fw = 120.0;
         l->public_server_box = (tr_rect_t){ fx, fy, fw, 28.0 };
         l->public_key_box = (tr_rect_t){ fx, fy + 34.0, fw, 28.0 };
-        l->public_password_box = (tr_rect_t){ fx, fy + 68.0, fw, 28.0 };
-        double cy = fy + 104.0;
+        double cy = fy + 70.0;
         l->public_insecure_hit = (tr_rect_t){ l->share_card.x + pad, cy, 210.0, 22.0 };
         l->public_insecure_box = (tr_rect_t){ l->share_card.x + pad, cy + 3.5, 15.0, 15.0 };
         double by = cy + 28.0;
-        l->public_save_btn = (tr_rect_t){ l->share_card.x + pad, by, 136.0, 32.0 };
+        double sbtn_w = 148.0;
+        l->public_save_btn = (tr_rect_t){
+            l->share_card.x + floor((l->share_card.w - sbtn_w) * 0.5),
+            by, sbtn_w, 32.0
+        };
         l->footer = (tr_rect_t){ ox, oy + content_h - (double)TR_FOOTER_H, content_w, (double)TR_FOOTER_H };
         goto layout_footer_controls;
     }
@@ -635,6 +643,14 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         }
     } else if (y >= l->header.y + l->header.h && y < l->footer.y) {
         y += scroll_y;
+        if (rect_contains(l->public_host_pw_box, x, y)) {
+            h.kind = TR_HIT_PUBLIC_HOST_PW;
+            return h;
+        }
+        if (rect_contains(l->public_copy_btn, x, y)) {
+            h.kind = (st->focus == TR_FOCUS_PUBLIC_HOST_PW) ? TR_HIT_PUBLIC_HOST_SAVE : TR_HIT_PUBLIC_COPY;
+            return h;
+        }
         if (rect_contains(l->public_remote_id_box, x, y)) {
             h.kind = TR_HIT_PUBLIC_REMOTE_ID;
             return h;
@@ -645,6 +661,10 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         }
         if (rect_contains(l->public_connect_btn, x, y)) {
             h.kind = TR_HIT_PUBLIC_CONNECT;
+            return h;
+        }
+        if (rect_contains(l->public_paste_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_PASTE;
             return h;
         }
         if (rect_contains(l->public_refresh_btn, x, y)) {
@@ -689,20 +709,12 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
             h.kind = TR_HIT_PUBLIC_SERVER_KEY;
             return h;
         }
-        if (rect_contains(l->public_password_box, x, y)) {
-            h.kind = TR_HIT_PUBLIC_PASSWORD;
-            return h;
-        }
         if (rect_contains(l->public_insecure_hit, x, y)) {
             h.kind = TR_HIT_PUBLIC_INSECURE_TLS;
             return h;
         }
         if (rect_contains(l->public_save_btn, x, y)) {
             h.kind = TR_HIT_PUBLIC_SAVE;
-            return h;
-        }
-        if (rect_contains(l->public_copy_btn, x, y)) {
-            h.kind = TR_HIT_PUBLIC_COPY;
             return h;
         }
         return h;
@@ -751,4 +763,144 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
         }
     }
     return h;
+}
+
+static bool ascii_ieq(const char *a, const char *b) {
+    while (*a && *b) {
+        if (tolower((unsigned char)*a) != tolower((unsigned char)*b)) return false;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static bool starts_with_http(const char *s) {
+    const char *p = "http://";
+    const char *q = "https://";
+    bool ok_http = true, ok_https = true;
+    for (size_t i = 0; p[i]; ++i) {
+        if (!s[i] || tolower((unsigned char)s[i]) != p[i]) { ok_http = false; break; }
+    }
+    if (ok_http) return true;
+    for (size_t i = 0; q[i]; ++i) {
+        if (!s[i] || tolower((unsigned char)s[i]) != q[i]) { ok_https = false; break; }
+    }
+    return ok_https;
+}
+
+static char *trim_ascii_ws(char *s) {
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+    return s;
+}
+
+bool tr_panel_parse_public_info(const char *text,
+                                char *out_id, size_t id_cap,
+                                char *out_pw, size_t pw_cap,
+                                char *out_url, size_t url_cap) {
+    if (out_id && id_cap > 0) out_id[0] = '\0';
+    if (out_pw && pw_cap > 0) out_pw[0] = '\0';
+    if (out_url && url_cap > 0) out_url[0] = '\0';
+    if (!text || !text[0]) return false;
+
+    char found_id[16] = {0};
+    char found_pw[128] = {0};
+    char found_url[256] = {0};
+
+    const char *cur = text;
+    while (*cur) {
+        const char *nl = cur;
+        while (*nl && *nl != '\n' && *nl != '\r') nl++;
+        size_t raw_len = (size_t)(nl - cur);
+        char line_buf[512];
+        if (raw_len >= sizeof(line_buf)) raw_len = sizeof(line_buf) - 1;
+        memcpy(line_buf, cur, raw_len);
+        line_buf[raw_len] = '\0';
+        cur = nl;
+        while (*cur == '\n' || *cur == '\r') cur++;
+
+        char *line = trim_ascii_ws(line_buf);
+        if (!line[0]) continue;
+
+        if (starts_with_http(line)) {
+            if (!found_url[0]) snprintf(found_url, sizeof(found_url), "%s", line);
+            continue;
+        }
+
+        char *sep = strchr(line, ':');
+        size_t sep_len = 1;
+        char *full_colon = strstr(line, "\xEF\xBC\x9A");
+        if (full_colon && (!sep || full_colon < sep)) {
+            sep = full_colon;
+            sep_len = 3;
+        }
+        if (sep) {
+            *sep = '\0';
+            char *key = trim_ascii_ws(line);
+            char *val = trim_ascii_ws(sep + sep_len);
+            if (ascii_ieq(key, "id") || ascii_ieq(key, "device id") ||
+                strcmp(key, "\xE8\xAE\xBE\xE5\xA4\x87 id") == 0 ||
+                strcmp(key, "\xE8\xAE\xBE\xE5\xA4\x87 ID") == 0 ||
+                strcmp(key, "\xE8\xAE\xBE\xE5\xA4\x87ID") == 0) {
+                char digits[16];
+                size_t dn = 0;
+                for (const char *p = val; *p; ++p) {
+                    if (*p >= '0' && *p <= '9') {
+                        if (dn + 1 < sizeof(digits)) digits[dn++] = *p;
+                        else { dn = 99; break; }
+                    }
+                }
+                if (dn >= 6 && dn <= 12) {
+                    digits[dn] = '\0';
+                    snprintf(found_id, sizeof(found_id), "%s", digits);
+                }
+                continue;
+            }
+            if (ascii_ieq(key, "password") || ascii_ieq(key, "pwd") || ascii_ieq(key, "pass") ||
+                strcmp(key, "\xE5\xAF\x86\xE7\xA0\x81") == 0 ||
+                strcmp(key, "\xE8\xAE\xBF\xE9\x97\xAE\xE5\xAF\x86\xE7\xA0\x81") == 0 ||
+                strcmp(key, "\xE5\xBD\x93\xE5\x89\x8D\xE5\xAF\x86\xE7\xA0\x81") == 0) {
+                if (strcmp(val, "-") != 0) {
+                    snprintf(found_pw, sizeof(found_pw), "%s", val);
+                }
+                continue;
+            }
+            if (ascii_ieq(key, "server") || ascii_ieq(key, "server url") ||
+                strcmp(key, "\xE6\x9C\x8D\xE5\x8A\xA1\xE5\x99\xA8") == 0 ||
+                strcmp(key, "\xE6\x9C\x8D\xE5\x8A\xA1\xE5\x99\xA8\xE5\x9C\xB0\xE5\x9D\x80") == 0) {
+                if (starts_with_http(val)) {
+                    snprintf(found_url, sizeof(found_url), "%s", val);
+                }
+                continue;
+            }
+        }
+
+        if (!found_id[0]) {
+            char digits[16];
+            size_t dn = 0;
+            bool valid_chars = true;
+            for (const char *p = line; *p; ++p) {
+                if (*p >= '0' && *p <= '9') {
+                    if (dn + 1 < sizeof(digits)) digits[dn++] = *p;
+                    else { valid_chars = false; break; }
+                } else if (*p != ' ' && *p != '\t' && *p != '-') {
+                    valid_chars = false;
+                    break;
+                }
+            }
+            if (valid_chars && dn >= 6 && dn <= 12) {
+                digits[dn] = '\0';
+                snprintf(found_id, sizeof(found_id), "%s", digits);
+            }
+        }
+    }
+
+    if (!found_id[0]) return false;
+    if (out_id && id_cap > 0) snprintf(out_id, id_cap, "%s", found_id);
+    if (out_pw && pw_cap > 0) snprintf(out_pw, pw_cap, "%s", found_pw);
+    if (out_url && url_cap > 0) snprintf(out_url, url_cap, "%s", found_url);
+    return true;
 }

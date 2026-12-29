@@ -26,6 +26,15 @@ if($LASTEXITCODE -ne 0){throw 'CMake configure failed'}
 & cmake --build $build --config Release --parallel | Out-Host
 if($LASTEXITCODE -ne 0){throw 'Windows build failed'}
 $out="$build/Release"
+if(Get-Command go -ErrorAction SilentlyContinue){
+    Push-Location "$root/public"
+    try{
+        & go build -o "$out/tailremote-agent.exe" ./cmd/tailremote-agent | Out-Host
+        if($LASTEXITCODE -ne 0){throw 'tailremote-agent.exe build failed'}
+    } finally {
+        Pop-Location
+    }
+}
 foreach($doc in @('LICENSE','THIRD_PARTY_LICENSES.md')){
     $docPath=Join-Path $root $doc
     if(Test-Path -LiteralPath $docPath){Copy-Item -LiteralPath $docPath -Destination $out -Force}

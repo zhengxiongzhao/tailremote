@@ -1,5 +1,6 @@
 #pragma once
 #include "DirectNetwork.h"
+#include "PublicNetwork.h"
 #include "rtc/Session.h"
 #include "Tailnet.h"
 #include "transfer/Transfer.h"
@@ -39,6 +40,9 @@ struct HostState {
     Tailnet net;
     DirectConfig directCfg;
     std::string directError;
+    PublicConfig publicCfg;
+    std::string publicStatus = "off";
+    std::string publicError;
     std::string lastSessionError;
     std::string lastSessionErrorCode;
     uint64_t lastSessionErrorAtMs = 0;

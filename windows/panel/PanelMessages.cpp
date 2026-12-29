@@ -18,6 +18,11 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
         KillTimer(w, 4);
         render();
     }
+    if (timer == 15) {
+        pubCopied = false;
+        KillTimer(w, 15);
+        render();
+    }
     if (timer == 12) {
         tsAiCopied = false;
         KillTimer(w, 12);
@@ -103,7 +108,7 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
         currentCardH = doneH ? targetCardH : (currentCardH + dh * alphaH);
         toggleAnim = doneT ? targetT : (toggleAnim + dt * alphaT);
 
-        float tabTarget = shareTab == ShareTab::Direct ? 1.f : 0.f;
+        float tabTarget = shareTab == ShareTab::Public ? 2.f : shareTab == ShareTab::Direct ? 1.f : 0.f;
         bool doneTab = std::fabs(tabTarget - tabAnim) < .01f;
         tabAnim = doneTab ? tabTarget : tabAnim + (tabTarget - tabAnim) * alphaT;
         if (scrollY > maxContentScroll())
@@ -327,6 +332,49 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
             }
             refresh();
         }
+        return 0;
+    }
+    case publicDone: {
+        std::unique_ptr<std::optional<std::wstring>> err((std::optional<std::wstring> *)b);
+        pubBusy = false;
+        if (!window || !IsWindow(w)) return 0;
+        if (err && err->has_value() && !(*err)->empty()) {
+            pubHostError = **err;
+        } else {
+            pubHostError.clear();
+        }
+        refresh();
+        if (shareTab == ShareTab::Public) refreshPublicPeers(false);
+        render(true);
+        return 0;
+    }
+    case publicPeersDone: {
+        std::unique_ptr<std::vector<tv::PublicPeer>> list((std::vector<tv::PublicPeer> *)b);
+        pubPeersLoading = false;
+        if (!window || !IsWindow(w)) return 0;
+        if (list) pubPeers = std::move(*list);
+        render(true);
+        return 0;
+    }
+    case publicConnectDone: {
+        struct ConnectResult {
+            bool ok = false;
+            std::string redirectUrl;
+            std::wstring err;
+        };
+        std::unique_ptr<ConnectResult> res((ConnectResult *)b);
+        pubBusy = false;
+        if (!window || !IsWindow(w)) return 0;
+        if (res && res->ok && !res->redirectUrl.empty()) {
+            pubViewerError.clear();
+            if (!openUrl(tv::i18n::toWide(res->redirectUrl), true)) {
+                pubViewerError = T(tv::i18n::Key::ErrOpenBrowser);
+            }
+            refreshPublicPeers(false);
+        } else if (res) {
+            pubViewerError = res->err;
+        }
+        render(true);
         return 0;
     }
     case directDone: {

@@ -6,8 +6,10 @@ namespace panel_ui {
 namespace {
 
 std::vector<int> visibleInteractiveIds() {
-    std::vector<int> ids{TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole,
-                         TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
+    std::vector<int> ids{TabTailscale, TabDirect, TabPublic, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole,
+                         TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn,
+                         PubHostActionBtn, PubConnectBtn, PubPasteBtn, PubRefreshBtn, PubToggle, PubInsecureTls,
+                         PubSaveBtn, PubRemoveConfirmBtn, PubRemoveCancelBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) ids.push_back(id);
     ids.insert(ids.end(), {FooterVersion, RemoteUnlock, Login});
     std::erase_if(ids, [](int id) { return id < 0 || id >= int(controls.size()) || !controls[id].visible; });
@@ -15,7 +17,7 @@ std::vector<int> visibleInteractiveIds() {
 }
 
 bool isToggleId(int id) {
-    return id == Login || id == RemoteUnlock || id == DirToggle;
+    return id == Login || id == RemoteUnlock || id == DirToggle || id == PubToggle || id == PubInsecureTls;
 }
 
 int stablePeerRuntimeId(const std::wstring &dns) {
@@ -31,6 +33,7 @@ std::wstring automationIdFor(int id) {
     switch (id) {
     case TabTailscale:  return L"TabTailscale";
     case TabDirect:     return L"TabDirect";
+    case TabPublic:     return L"TabPublic";
     case Copy:          return L"Copy";
     case TsOpenConsole: return L"TsOpenConsole";
     case TsCopyAiBtn:   return L"TsCopyAiBtn";
@@ -57,6 +60,7 @@ std::wstring nameFor(int id) {
     switch (id) {
     case TabTailscale: return L"Tailscale";
     case TabDirect:    return L"LAN / VPN";
+    case TabPublic:    return T(tv::i18n::Key::PublicTab);
     case WinMinBtn:    return L"Minimize";
     case WinCloseBtn:  return L"Close";
     case DirToggle:    return T(tv::i18n::Key::DirectCardTitle);
@@ -75,7 +79,7 @@ std::wstring nameFor(int id) {
 }
 
 long controlTypeFor(int id) {
-    if (id == TabTailscale || id == TabDirect) return UIA_TabItemControlTypeId;
+    if (id == TabTailscale || id == TabDirect || id == TabPublic) return UIA_TabItemControlTypeId;
     if (isToggleId(id)) return UIA_CheckBoxControlTypeId;
     return UIA_ButtonControlTypeId;
 }

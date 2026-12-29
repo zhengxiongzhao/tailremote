@@ -450,8 +450,9 @@ static void on_pointer_button(void *data, struct wl_pointer *pointer, uint32_t s
     tr_wl_panel_t *p = (tr_wl_panel_t *)data;
     if (button == 0x111 && state == WL_POINTER_BUTTON_STATE_PRESSED && p->state.share_tab == TR_TAB_PUBLIC) {
         tr_hit_t h = tr_panel_hit_test(&p->layout, &p->state, p->scroll_y, p->ptr_x, p->ptr_y);
-        if (h.kind == TR_HIT_PUBLIC_REMOTE_ID || h.kind == TR_HIT_PUBLIC_ACCESS ||
-            h.kind == TR_HIT_PUBLIC_SERVER_URL || h.kind == TR_HIT_PUBLIC_SERVER_KEY || h.kind == TR_HIT_PUBLIC_PASSWORD) {
+        if (h.kind == TR_HIT_PUBLIC_HOST_PW || h.kind == TR_HIT_PUBLIC_REMOTE_ID ||
+            h.kind == TR_HIT_PUBLIC_ACCESS || h.kind == TR_HIT_PUBLIC_SERVER_URL ||
+            h.kind == TR_HIT_PUBLIC_SERVER_KEY) {
             tr_panel_handle_click(p, h);
             uint32_t mods = p->kbd_mods;
             p->kbd_mods |= 0x04U;
@@ -592,6 +593,9 @@ static int keycode_to_digit(uint32_t key) {
 static char *focused_field_buf(tr_panel_state_t *st, size_t *out_cap, bool *digits_only) {
     *digits_only = false;
     switch (st->focus) {
+    case TR_FOCUS_PUBLIC_HOST_PW:
+        *out_cap = sizeof(st->public_password);
+        return st->public_password;
     case TR_FOCUS_PUBLIC_REMOTE_ID:
         *out_cap = sizeof(st->public_remote_id);
         *digits_only = true;
@@ -605,12 +609,21 @@ static char *focused_field_buf(tr_panel_state_t *st, size_t *out_cap, bool *digi
     case TR_FOCUS_PUBLIC_SERVER_KEY:
         *out_cap = sizeof(st->public_server_key);
         return st->public_server_key;
-    case TR_FOCUS_PUBLIC_PASSWORD:
-        *out_cap = sizeof(st->public_password);
-        return st->public_password;
     default:
         *out_cap = 0;
         return NULL;
+    }
+}
+
+static void mark_public_field_edited(tr_wl_panel_t *p) {
+    if (p->state.focus == TR_FOCUS_PUBLIC_HOST_PW) {
+        p->state.public_dirty = true;
+        p->state.public_host_pw_dirty = true;
+    } else if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) {
+        p->state.public_dirty = true;
+    } else if (p->state.public_viewer_error[0]) {
+        p->state.public_viewer_error[0] = '\0';
+        tr_panel_relayout(p);
     }
 }
 
@@ -714,29 +727,45 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
     }
 
     if (!p->state.update_sheet_open && p->state.share_tab == TR_TAB_PUBLIC &&
-        p->state.focus >= TR_FOCUS_PUBLIC_REMOTE_ID) {
+        p->state.focus >= TR_FOCUS_PUBLIC_HOST_PW) {
         size_t fcap = 0;
         bool digits_only = false;
         char *fbuf = focused_field_buf(&p->state, &fcap, &digits_only);
         if (key == TR_KEY_ESC) {
+            if (p->state.focus == TR_FOCUS_PUBLIC_HOST_PW) tr_panel_commit_host_password(p);
             p->state.focus = TR_FOCUS_NONE;
             p->state.focus_select_all = false;
             p->dirty = true;
             return;
         }
         if (key == TR_KEY_TAB) {
+            if (p->state.focus == TR_FOCUS_PUBLIC_HOST_PW) tr_panel_commit_host_password(p);
             p->state.focus_select_all = false;
-            p->state.focus = (p->state.focus == TR_FOCUS_PUBLIC_PASSWORD)
-                                 ? TR_FOCUS_PUBLIC_REMOTE_ID
+            p->state.focus = (p->state.focus == TR_FOCUS_PUBLIC_SERVER_KEY)
+                                 ? TR_FOCUS_PUBLIC_HOST_PW
                                  : (tr_panel_focus_t)(p->state.focus + 1);
+            if (p->state.focus == TR_FOCUS_PUBLIC_HOST_PW &&
+                p->state.public_password[0] == '\0' && p->state.public_device_pw[0] != '\0') {
+                snprintf(p->state.public_password, sizeof(p->state.public_password), "%s",
+                         p->state.public_device_pw);
+                p->state.focus_select_all = true;
+            }
             p->scroll_y = p->state.focus <= TR_FOCUS_PUBLIC_ACCESS ? 0 :
                           tr_panel_max_scroll(&p->layout, p->state.peer_count);
             p->dirty = true;
             return;
         }
         if (key == TR_KEY_ENTER || key == TR_KEY_KPENTER) {
+            if (p->state.focus == TR_FOCUS_PUBLIC_HOST_PW) {
+                tr_panel_commit_host_password(p);
+                p->state.focus = TR_FOCUS_NONE;
+                p->state.focus_select_all = false;
+                p->dirty = true;
+                return;
+            }
             tr_hit_t submit = {
-                (p->state.focus <= TR_FOCUS_PUBLIC_ACCESS) ? TR_HIT_PUBLIC_CONNECT : TR_HIT_PUBLIC_SAVE,
+                (p->state.focus == TR_FOCUS_PUBLIC_REMOTE_ID || p->state.focus == TR_FOCUS_PUBLIC_ACCESS)
+                    ? TR_HIT_PUBLIC_CONNECT : TR_HIT_PUBLIC_SAVE,
                 -1
             };
             tr_panel_handle_click(p, submit);
@@ -751,11 +780,7 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
             if (ctrl_or_super && key == TR_KEY_U) {
                 fbuf[0] = '\0';
                 p->state.focus_select_all = false;
-                if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
-                else if (p->state.public_viewer_error[0]) {
-                    p->state.public_viewer_error[0] = '\0';
-                    tr_panel_relayout(p);
-                }
+                mark_public_field_edited(p);
                 p->dirty = true;
                 return;
             }
@@ -765,11 +790,7 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                     if (p->state.focus_select_all) fbuf[0] = '\0';
                     p->state.focus_select_all = false;
                     append_text_to_field(fbuf, fcap, digits_only, clip);
-                    if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
-                    else if (p->state.public_viewer_error[0]) {
-                        p->state.public_viewer_error[0] = '\0';
-                        tr_panel_relayout(p);
-                    }
+                    mark_public_field_edited(p);
                     p->dirty = true;
                 } else {
                     tr_panel_show_toast(p, "Clipboard empty or wl-paste missing", 1800);
@@ -788,11 +809,7 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                     if (len > 0) len--;
                     fbuf[len] = '\0';
                 }
-                if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
-                else if (p->state.public_viewer_error[0]) {
-                    p->state.public_viewer_error[0] = '\0';
-                    tr_panel_relayout(p);
-                }
+                mark_public_field_edited(p);
                 p->dirty = true;
                 return;
             }
@@ -809,11 +826,7 @@ static void on_keyboard_key(void *data, struct wl_keyboard *kbd, uint32_t serial
                     if (p->state.focus_select_all) fbuf[0] = '\0';
                     p->state.focus_select_all = false;
                     append_text_to_field(fbuf, fcap, digits_only, utf8);
-                    if (p->state.focus > TR_FOCUS_PUBLIC_ACCESS) p->state.public_dirty = true;
-                    else if (p->state.public_viewer_error[0]) {
-                        p->state.public_viewer_error[0] = '\0';
-                        tr_panel_relayout(p);
-                    }
+                    mark_public_field_edited(p);
                     p->dirty = true;
                     return;
                 }

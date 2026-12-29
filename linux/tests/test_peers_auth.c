@@ -40,6 +40,10 @@ bool tr_host_detach_session_locked(tr_host_t *host, tr_session_t *s) { (void)hos
 void tr_host_wake_reaper(tr_host_t *host) { (void)host; }
 bool tr_host_update_idle_state_locked(tr_host_t *host) { (void)host; return false; }
 void tr_host_teardown_session_resources(tr_session_t *s) { (void)s; }
+void tr_host_handle_public_control(tr_host_t *h, tailhttp_conn_t *c, const tailhttp_req_t *r) {
+    (void)h; (void)r;
+    tailhttp_send_json(c, 200, "{\"enabled\":false,\"status\":\"stopped\"}", 37, NULL);
+}
 void tr_host_handle_status(tr_host_t *h, tailhttp_conn_t *c, const tailhttp_req_t *r, bool d) {
     (void)h; (void)r; (void)d;
     tailhttp_send_json(c, 200, "{}", 2, NULL);

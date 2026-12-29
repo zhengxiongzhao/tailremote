@@ -483,6 +483,115 @@ void wakePeerAt(size_t i) {
     }).detach();
 }
 
+void sendPublicAction(std::string payload) {
+    if (pubBusy) return;
+    pubBusy = true;
+    render(true);
+    std::thread([payload = std::move(payload)]() {
+        auto err = panel::updatePublic(payload);
+        auto *out = new std::optional<std::wstring>(std::move(err));
+        if (!window || !PostMessageW(window, publicDone, 0, LPARAM(out)))
+            delete out;
+    }).detach();
+}
+
+void refreshPublicPeers(bool force) {
+    if (pubPeersLoading && !force) return;
+    std::string url = utf8(pubServerUrl);
+    if (url.empty()) url = model.publicServerUrl;
+    std::string key = utf8(pubServerKey);
+    if (key.empty()) key = model.publicServerKey;
+    bool insec = pubInsecureTls;
+    if (!tv::isValidPublicServerUrl(tv::normalizePublicServerUrl(url))) {
+        pubPeers = tv::loadPublicViewerPeers(url, {});
+        render(true);
+        return;
+    }
+    pubPeersLoading = true;
+    render(true);
+    std::thread([url = std::move(url), key = std::move(key), insec]() {
+        std::vector<tv::PublicPeer> remote;
+        std::string err;
+        tv::fetchPublicPeers(url, key, insec, remote, &err);
+        auto merged = tv::loadPublicViewerPeers(url, remote);
+        auto *out = new std::vector<tv::PublicPeer>(std::move(merged));
+        if (!window || !PostMessageW(window, publicPeersDone, 0, LPARAM(out)))
+            delete out;
+    }).detach();
+}
+
+void connectPublicDevice(std::string id, std::string pw, bool saved) {
+    std::string url = utf8(pubServerUrl);
+    if (url.empty()) url = model.publicServerUrl;
+    if (!tv::isValidPublicServerUrl(tv::normalizePublicServerUrl(url)) || id.empty()) {
+        pubViewerError = L"Enter server URL and remote device ID.";
+        render(true);
+        return;
+    }
+    pubViewerError.clear();
+    pubBusy = true;
+    bool insec = pubInsecureTls;
+    render(true);
+    std::thread([url = std::move(url), id = std::move(id), pw = std::move(pw), saved, insec]() {
+        struct ConnectResult {
+            bool ok = false;
+            std::string redirectUrl;
+            std::wstring err;
+        };
+        auto *res = new ConnectResult{};
+        std::string err;
+        if (tv::loginPublicDevice(url, id, pw, insec, res->redirectUrl, nullptr, &err)) {
+            res->ok = true;
+            tv::recordPublicViewerConnected(url, id, pw, !saved);
+        } else {
+            res->err = tv::i18n::toWide(err.empty() ? "Login failed" : err);
+        }
+        if (!window || !PostMessageW(window, publicConnectDone, 0, LPARAM(res)))
+            delete res;
+    }).detach();
+}
+
+void copyPublicHostInfo() {
+    std::wstring url = pubServerUrl.empty() ? tv::i18n::toWide(model.publicServerUrl) : pubServerUrl;
+    std::wstring id = tv::i18n::toWide(model.publicDeviceId);
+    std::wstring pw = pubHostPw;
+    std::wstring text = (url.empty() ? L"-" : url) + L"\r\nID: " + (id.empty() ? L"-" : id) +
+                        L"\r\nPassword: " + (pw.empty() ? L"-" : pw);
+    pubCopied = true;
+    copyTextToClipboard(text, 15, 1600);
+    render(true);
+}
+
+void pastePublicDeviceInfo() {
+    std::wstring clip;
+    if (OpenClipboard(window)) {
+        if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+            if (const wchar_t *p = static_cast<const wchar_t *>(GlobalLock(h))) {
+                clip = p;
+                GlobalUnlock(h);
+            }
+        }
+        CloseClipboard();
+    }
+    std::string id, pw, url;
+    if (!tv::parsePublicDeviceInfo(utf8(clip), id, pw, url)) {
+        pubViewerError = T(tv::i18n::Key::PublicPasteEmpty);
+        render(true);
+        return;
+    }
+    pubViewerError.clear();
+    pubRemoteId = tv::i18n::toWide(id);
+    pubRemotePw = tv::i18n::toWide(pw);
+    if (pubRemoteIdHwnd) SetWindowTextW(pubRemoteIdHwnd, pubRemoteId.c_str());
+    if (pubRemotePwHwnd) SetWindowTextW(pubRemotePwHwnd, pubRemotePw.c_str());
+    if (pubServerUrl.empty() && !url.empty()) {
+        pubServerUrl = tv::i18n::toWide(url);
+        pubServerDirty = true;
+        if (pubServerUrlHwnd) SetWindowTextW(pubServerUrlHwnd, pubServerUrl.c_str());
+    }
+    render(true);
+}
+
 void activate(int id) {
     if (!id || !controls[id].visible || !controls[id].enabled) return;
     if (id >= FirstPeer) {
@@ -573,15 +682,90 @@ void activate(int id) {
         return;
     }
     case TabTailscale:
-    case TabDirect: {
-        ShareTab next = id == TabDirect ? ShareTab::Direct : ShareTab::Tailscale;
+    case TabDirect:
+    case TabPublic: {
+        ShareTab next = id == TabPublic ? ShareTab::Public
+                      : id == TabDirect ? ShareTab::Direct
+                                        : ShareTab::Tailscale;
         if (shareTab != next) {
             shareTab = next;
             saveShareTab(shareTab);
             if (portWindow)
                 DestroyWindow(portWindow);
-            render();
+            if (shareTab == ShareTab::Public)
+                refreshPublicPeers(false);
+            render(true);
         }
+        return;
+    }
+    case PubHostActionBtn: {
+        if (pubHostPwFocused) {
+            auto doc = tv::MutJsonDoc::object();
+            doc.root().set("password", utf8(pubHostPw));
+            SetFocus(window);
+            sendPublicAction(doc.dump());
+        } else {
+            copyPublicHostInfo();
+        }
+        return;
+    }
+    case PubConnectBtn: {
+        connectPublicDevice(utf8(pubRemoteId), utf8(pubRemotePw), false);
+        return;
+    }
+    case PubPasteBtn: {
+        pastePublicDeviceInfo();
+        return;
+    }
+    case PubRefreshBtn: {
+        refreshPublicPeers(true);
+        return;
+    }
+    case PubToggle: {
+        auto doc = tv::MutJsonDoc::object();
+        doc.root()
+           .set("enabled", !model.publicEnabled)
+           .set("serverUrl", utf8(pubServerUrl))
+           .set("serverKey", utf8(pubServerKey))
+           .set("password", utf8(pubHostPw))
+           .set("insecureTls", pubInsecureTls);
+        pubServerDirty = false;
+        sendPublicAction(doc.dump());
+        return;
+    }
+    case PubInsecureTls: {
+        pubInsecureTls = !pubInsecureTls;
+        pubServerDirty = true;
+        render(true);
+        return;
+    }
+    case PubSaveBtn: {
+        auto doc = tv::MutJsonDoc::object();
+        doc.root()
+           .set("enabled", true)
+           .set("serverUrl", utf8(pubServerUrl))
+           .set("serverKey", utf8(pubServerKey))
+           .set("password", utf8(pubHostPw))
+           .set("insecureTls", pubInsecureTls);
+        pubServerDirty = false;
+        sendPublicAction(doc.dump());
+        return;
+    }
+    case PubRemoveConfirmBtn: {
+        if (!pubRemoveId.empty()) {
+            std::string url = utf8(pubServerUrl);
+            if (url.empty()) url = model.publicServerUrl;
+            tv::removePublicViewerPeer(url, pubRemoveId);
+            pubRemoveId.clear();
+            pubRemoveLabel.clear();
+            refreshPublicPeers(true);
+        }
+        return;
+    }
+    case PubRemoveCancelBtn: {
+        pubRemoveId.clear();
+        pubRemoveLabel.clear();
+        render(true);
         return;
     }
     case DirToggle: {

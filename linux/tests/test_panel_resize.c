@@ -2,6 +2,7 @@
 
 #undef NDEBUG
 #include <assert.h>
+#include <string.h>
 
 int main(void) {
     tr_panel_state_t st = {
@@ -15,16 +16,46 @@ int main(void) {
     };
     tr_layout_t l;
     tr_panel_compute_layout(TR_PANEL_MIN_W, TR_PANEL_MIN_H, &st, &l);
+    assert(l.public_host_card.y + l.public_host_card.h < l.public_connect_card.y);
     assert(l.public_connect_card.y + l.public_connect_card.h < l.peers_card.y);
     assert(l.peers_card.y + l.peers_card.h < l.share_card.y);
+    assert(l.public_host_id_box.y == l.public_host_pw_box.y);
+    assert(l.public_host_id_box.x == l.public_remote_id_box.x);
+    assert(l.public_host_id_box.w == l.public_remote_id_box.w);
+    assert(l.public_host_pw_box.x == l.public_access_box.x);
+    assert(l.public_host_pw_box.w == l.public_access_box.w);
+    assert(l.public_host_id_box.h == l.public_connect_btn.h);
+    assert(l.public_host_pw_box.h == l.public_connect_btn.h);
+    assert(l.public_copy_btn.h == l.public_connect_btn.h);
+    assert(l.public_copy_btn.x == l.public_connect_btn.x);
+    assert(l.public_copy_btn.w == l.public_connect_btn.w);
     assert(l.public_remote_id_box.y == l.public_access_box.y);
     assert(l.public_remote_id_box.w == l.public_access_box.w);
     assert(l.public_remote_id_box.h == l.public_connect_btn.h);
     assert(l.public_access_box.h == l.public_connect_btn.h);
-    assert(l.public_copy_btn.y >= l.public_connect_card.y &&
-           l.public_copy_btn.y + l.public_copy_btn.h < l.public_remote_id_box.y);
+    assert(l.public_paste_btn.w == l.public_connect_btn.w);
+    assert(l.public_paste_btn.x == l.public_connect_btn.x);
+    assert(l.public_paste_btn.y > l.public_connect_btn.y);
+    assert(tr_panel_hit_test(&l, &st, 0, l.public_paste_btn.x + 8,
+                             l.public_paste_btn.y + 8).kind == TR_HIT_PUBLIC_PASTE);
+    char pid[16], ppw[128], purl[256];
+    assert(tr_panel_parse_public_info("https://example.org\nID: 477517348\nPassword: DEMO123456",
+                                      pid, sizeof(pid), ppw, sizeof(ppw), purl, sizeof(purl)));
+    assert(strcmp(pid, "477517348") == 0 && strcmp(ppw, "DEMO123456") == 0 &&
+           strcmp(purl, "https://example.org") == 0);
+    assert(tr_panel_parse_public_info("Server: https://example.org\nDevice ID: 477517348\nPassword: -",
+                                      pid, sizeof(pid), ppw, sizeof(ppw), purl, sizeof(purl)));
+    assert(strcmp(pid, "477517348") == 0 && ppw[0] == '\0' &&
+           strcmp(purl, "https://example.org") == 0);
+    assert(!tr_panel_parse_public_info("not-an-id", pid, sizeof(pid), ppw, sizeof(ppw), purl, sizeof(purl)));
+    assert(tr_panel_hit_test(&l, &st, 0, l.public_host_pw_box.x + 8,
+                             l.public_host_pw_box.y + 8).kind == TR_HIT_PUBLIC_HOST_PW);
     assert(tr_panel_hit_test(&l, &st, 0, l.public_copy_btn.x + 8,
                              l.public_copy_btn.y + 8).kind == TR_HIT_PUBLIC_COPY);
+    st.focus = TR_FOCUS_PUBLIC_HOST_PW;
+    assert(tr_panel_hit_test(&l, &st, 0, l.public_copy_btn.x + 8,
+                             l.public_copy_btn.y + 8).kind == TR_HIT_PUBLIC_HOST_SAVE);
+    st.focus = TR_FOCUS_NONE;
     assert(l.public_access_box.x + l.public_access_box.w < l.public_connect_btn.x);
     assert(tr_panel_hit_test(&l, &st, 0, l.public_refresh_btn.x + 8,
                              l.public_refresh_btn.y + 8).kind == TR_HIT_PUBLIC_REFRESH);
@@ -51,6 +82,8 @@ int main(void) {
     assert(tr_panel_max_scroll(&l, 0) == 0);
     assert(l.public_remote_id_box.w == narrow + (820 - TR_PANEL_MIN_W) / 2.0);
     assert(l.public_access_box.w == l.public_remote_id_box.w);
+    assert(l.public_host_id_box.w == l.public_remote_id_box.w);
+    assert(l.public_host_pw_box.w == l.public_access_box.w);
     assert(l.footer.y + l.footer.h == 900);
 
     st.public_remove_open = true;

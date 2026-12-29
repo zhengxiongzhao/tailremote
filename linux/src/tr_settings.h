@@ -23,6 +23,7 @@ typedef struct {
 } tr_direct_settings_t;
 
 typedef struct {
+    bool enabled;
     char server_url[256];
     char server_key[128];
     char password[128];

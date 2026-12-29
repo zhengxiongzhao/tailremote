@@ -503,12 +503,18 @@ void tr_settings_load_public(tr_public_settings_t *out) {
     if (!settings_sibling_path("public.env", path, sizeof(path))) return;
     FILE *f = fopen(path, "r");
     if (!f) return;
+    bool has_enabled = false;
     char line[512];
     while (fgets(line, sizeof(line), f)) {
         char *p = line;
         while (*p == ' ' || *p == '\t') ++p;
         if (*p == '#' || *p == '\0' || *p == '\n') continue;
-        if (strncmp(p, "TR_SERVER=", 10) == 0) {
+        if (strncmp(p, "TR_ENABLED=", 11) == 0) {
+            p += 11;
+            trim_env_value(p);
+            out->enabled = (strcmp(p, "1") == 0 || strcasecmp(p, "true") == 0);
+            has_enabled = true;
+        } else if (strncmp(p, "TR_SERVER=", 10) == 0) {
             p += 10;
             trim_env_value(p);
             snprintf(out->server_url, sizeof(out->server_url), "%s", p);
@@ -527,6 +533,9 @@ void tr_settings_load_public(tr_public_settings_t *out) {
         }
     }
     fclose(f);
+    if (!has_enabled && out->server_url[0] != '\0') {
+        out->enabled = true;
+    }
 }
 
 static void sanitize_env_line_val(const char *src, char *dst, size_t cap) {
@@ -556,7 +565,8 @@ bool tr_settings_save_public(const tr_public_settings_t *cfg) {
 
     char buf[768];
     int n = snprintf(buf, sizeof(buf),
-                     "TR_SERVER=%s\nTR_SERVER_KEY=%s\n%s%s%sTR_INSECURE_TLS=%s\n",
+                     "TR_ENABLED=%s\nTR_SERVER=%s\nTR_SERVER_KEY=%s\n%s%s%sTR_INSECURE_TLS=%s\n",
+                     cfg->enabled ? "1" : "0",
                      url, key,
                      pw[0] ? "TR_PASSWORD=" : "", pw[0] ? pw : "", pw[0] ? "\n" : "",
                      cfg->insecure_tls ? "1" : "0");

@@ -1,5 +1,20 @@
 import AppKit
 
+private final class FocusTextField: NSTextField {
+    var onFocusChange: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?(true) }
+        return ok
+    }
+
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        onFocusChange?(false)
+    }
+}
+
 private final class ConnectInputBox: NSView {
     private let field: NSTextField
     private let bg = ThemedView(style: .fill(.labelColor, lightAlpha: 0.04, darkAlpha: 0.05)) { view, isDark in
@@ -71,16 +86,24 @@ final class HubViewController: NSViewController {
     private let viewerSection = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 9)
     private let viewerCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
     private let viewerTitle = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
-    private let viewerIdentityLabel = HubTheme.makeLabel("", size: 12.5, weight: .medium, monospaced: true, color: .labelColor, singleLine: false)
-    private let viewerCopyButton = ModernButton(variant: .secondary, compact: true)
-    private var viewerIdentityRow: NSStackView!
-    private let viewerDivider = HubTheme.makeDivider(alpha: 0.45)
+    private let hostSection = HubTheme.makeStack(orientation: .vertical, alignment: .width, spacing: 9)
+    let hostCard = HubTheme.makeCard(cornerRadius: 14, hasShadow: true)
+    private let hostTitle = HubTheme.makeLabel("", size: 12, weight: .semibold, color: .secondaryLabelColor)
+    let hostIDField = NSTextField()
+    private let hostPasswordInput = FocusTextField()
+    var hostPasswordField: NSTextField { hostPasswordInput }
+    let hostCopyButton = ModernButton(variant: .secondary, compact: false)
+    private var lastSyncedHostPassword: String?
+    private var hostPasswordFocused = false
     let remoteID = NSTextField()
     let accessPassword = NSSecureTextField()
+    let pasteButton = ModernButton(variant: .secondary, compact: true)
+    private let pasteHintLabel = HubTheme.makeLabel("", size: 12, color: .secondaryLabelColor)
     private let refreshPublic = ModernButton(variant: .secondary, compact: true)
     private var peerRequest: Task<Void, Never>?
     let connectButton = ModernButton(variant: .primary, compact: false)
     private let viewerError = HubTheme.makeLabel("", size: 12, color: .systemOrange)
+    var readClipboard: () -> String? = { NSPasteboard.general.string(forType: .string) }
     var fetchPublicPeers: (PublicServerConfig) async throws -> [PublicPeer] = { try await PublicViewer.shared.peers($0) }
     var authenticate: (URL, String, String) async throws -> URL = { try await PublicViewer.shared.login($0, id: $1, password: $2) }
     var openLogin: (URL) -> Bool = { NSWorkspace.shared.open($0) }
@@ -220,28 +243,89 @@ final class HubViewController: NSViewController {
             field.action = #selector(connectRemote)
             (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
         }
-        viewerIdentityLabel.isSelectable = true
-        viewerIdentityLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        viewerCopyButton.onClick = { [weak self] in self?.model.copyPublicInfo() }
-        viewerIdentityRow = HubTheme.makeStack(
-            [viewerIdentityLabel, HubTheme.makeSpacer(minWidth: 8, priority: .init(1)), viewerCopyButton],
-            orientation: .horizontal,
-            alignment: .centerY,
-            spacing: 8
+        for field in [hostIDField, hostPasswordField] {
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.isBordered = false
+            field.drawsBackground = false
+            field.focusRingType = .none
+            field.font = NSFont.systemFont(ofSize: 13, weight: .medium)
+            field.cell?.usesSingleLineMode = true
+            field.cell?.isScrollable = true
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        hostIDField.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+        hostIDField.isEditable = false
+        hostIDField.isSelectable = true
+        hostIDField.alignment = .left
+        hostIDField.lineBreakMode = .byTruncatingMiddle
+        hostIDField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        hostIDField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        hostPasswordField.delegate = self
+        hostPasswordField.target = self
+        hostPasswordField.action = #selector(commitHostPasswordAction(_:))
+        (hostPasswordField.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
+        hostPasswordInput.onFocusChange = { [weak self] focused in
+            guard let self else { return }
+            self.hostPasswordFocused = focused
+            self.updateHostActionButton()
+        }
+        hostCopyButton.onClick = { [weak self] in
+            guard let self else { return }
+            if self.isEditingHostPassword {
+                self.commitHostPassword()
+                self.hostPasswordFocused = false
+                self.view.window?.makeFirstResponder(nil)
+                self.updateHostActionButton()
+            } else {
+                self.model.copyPublicInfo()
+            }
+        }
+        let hostIconBadge = IconBadge(
+            size: 34,
+            cornerRadius: 9,
+            symbol: HostController.localDeviceType == "desktop" ? "desktopcomputer" : "laptopcomputer",
+            symbolSize: 15,
+            symbolWeight: .medium,
+            tone: .accent
         )
+        let hostIDTag = ThemedView(style: .fill(.labelColor, lightAlpha: 0.06, darkAlpha: 0.08))
+        hostIDTag.layer?.cornerRadius = 6
+        hostIDTag.layer?.cornerCurve = .continuous
+        let hostIDTagLabel = HubTheme.makeLabel("ID", size: 10.5, weight: .semibold, color: .secondaryLabelColor)
+        hostIDTagLabel.setContentHuggingPriority(.required, for: .horizontal)
+        hostIDTagLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        hostIDTag.addSubview(hostIDTagLabel)
+        hostIDTagLabel.pinEdges(to: hostIDTag, horizontal: 6, vertical: 3)
+        let hostIdentity = HubTheme.makeStack([hostIconBadge.view, hostIDTag, hostIDField], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        hostIdentity.setCustomSpacing(6, after: hostIDTag)
+        let hostPasswordBox = ConnectInputBox(field: hostPasswordField)
+        let hostRow = HubTheme.makeStack([hostIdentity, hostPasswordBox, hostCopyButton], orientation: .horizontal, alignment: .centerY, spacing: 6)
+        hostCard.addSubview(hostRow)
+        hostRow.pinEdges(to: hostCard, horizontal: 14, vertical: 12)
+        hostSection.addArrangedSubview(hostTitle)
+        hostSection.addArrangedSubview(hostCard)
+        bodyStack.addArrangedSubview(hostSection)
+
         connectButton.onClick = { [weak self] in self?.connectRemote() }
+        pasteButton.onClick = { [weak self] in self?.pasteRemoteInfo() }
         viewerError.isHidden = true
         refreshPublic.onClick = { [weak self] in self?.refreshPublicPeers() }
         let remoteIDBox = ConnectInputBox(field: remoteID)
         let accessPasswordBox = ConnectInputBox(field: accessPassword)
-        let row = HubTheme.makeStack([remoteIDBox, accessPasswordBox, connectButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        let row = HubTheme.makeStack([remoteIDBox, accessPasswordBox, connectButton], orientation: .horizontal, alignment: .centerY, spacing: 6)
         remoteIDBox.widthAnchor.constraint(equalTo: accessPasswordBox.widthAnchor).isActive = true
-        let viewer = HubTheme.makeStack([viewerIdentityRow, viewerDivider, row, viewerError], orientation: .vertical, alignment: .width, spacing: 10)
+        pasteHintLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let pasteRow = HubTheme.makeStack([pasteHintLabel, HubTheme.makeSpacer(minWidth: 8, priority: .init(1)), pasteButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        let viewer = HubTheme.makeStack([row, viewerError, pasteRow], orientation: .vertical, alignment: .width, spacing: 8)
         viewerCard.addSubview(viewer)
         viewer.pinEdges(to: viewerCard, horizontal: 14, vertical: 12)
         viewerSection.addArrangedSubview(viewerTitle)
         viewerSection.addArrangedSubview(viewerCard)
         bodyStack.addArrangedSubview(viewerSection)
+        hostIdentity.widthAnchor.constraint(equalTo: remoteIDBox.widthAnchor).isActive = true
+        hostPasswordBox.widthAnchor.constraint(equalTo: accessPasswordBox.widthAnchor).isActive = true
+        hostCopyButton.widthAnchor.constraint(equalTo: connectButton.widthAnchor).isActive = true
+        pasteButton.widthAnchor.constraint(equalTo: connectButton.widthAnchor).isActive = true
 
         // Share section
         permissionsBanner = PermissionsBanner { [weak self] kind in self?.model.requestPermission(kind) }
@@ -449,6 +533,114 @@ final class HubViewController: NSViewController {
         startRemoteConnection(savedFor: nil)
     }
 
+    static func parsePublicDeviceInfo(_ text: String) -> (id: String, password: String, serverURL: String?)? {
+        var foundID: String?
+        var foundPassword = ""
+        var foundURL: String?
+        let lines = text.components(separatedBy: .newlines)
+        for raw in lines {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            let lower = line.lowercased()
+            if let colon = line.firstIndex(of: ":") ?? line.firstIndex(of: "：") {
+                let key = line[..<colon].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let val = line[line.index(after: colon)...].trimmingCharacters(in: .whitespacesAndNewlines)
+                if key == "id" || key == "device id" || key == "设备 id" || key == "设备id" {
+                    let digits = val.filter(\.isNumber)
+                    if (6...12).contains(digits.count) { foundID = digits }
+                    continue
+                }
+                if key == "password" || key == "pwd" || key == "pass" || key == "密码" || key == "访问密码" || key == "当前密码" {
+                    if val != "-" { foundPassword = val }
+                    continue
+                }
+                if key == "server" || key == "server url" || key == "服务器" || key == "服务器地址" {
+                    if val.lowercased().hasPrefix("http://") || val.lowercased().hasPrefix("https://") {
+                        foundURL = val
+                    }
+                    continue
+                }
+            }
+            if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
+                if foundURL == nil { foundURL = line }
+                continue
+            }
+            if foundID == nil {
+                let digits = line.filter(\.isNumber)
+                if (6...12).contains(digits.count) && line.allSatisfy({ $0.isNumber || $0.isWhitespace || $0 == "-" }) {
+                    foundID = digits
+                }
+            }
+        }
+        guard let id = foundID else { return nil }
+        return (id, foundPassword, foundURL)
+    }
+
+    private func pasteRemoteInfo() {
+        let text = readClipboard() ?? ""
+        guard let parsed = Self.parsePublicDeviceInfo(text) else {
+            viewerError.stringValue = AppLanguage.t("public.pasteEmpty")
+            viewerError.isHidden = false
+            notifyDesiredHeight()
+            return
+        }
+        remoteID.stringValue = parsed.id
+        accessPassword.stringValue = parsed.password
+        if publicCard.serverURLField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let url = parsed.serverURL, !url.isEmpty {
+            publicCard.serverURLField.stringValue = url
+        }
+        viewerError.stringValue = ""
+        viewerError.isHidden = true
+        notifyDesiredHeight()
+    }
+
+    private func resolvedHostPasswordDraft(for pub: PublicServerState) -> String {
+        let entered = hostPasswordField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if entered.isEmpty { return "" }
+        if pub.config.password.isEmpty && entered == pub.effectivePassword { return "" }
+        return entered
+    }
+
+    private func commitHostPassword() {
+        guard let pub = renderedState?.publicServer else { return }
+        let nextPassword = resolvedHostPasswordDraft(for: pub)
+        if nextPassword == pub.config.password {
+            if hostPasswordField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !pub.effectivePassword.isEmpty {
+                hostPasswordField.stringValue = pub.effectivePassword
+                lastSyncedHostPassword = pub.effectivePassword
+            }
+            return
+        }
+        var cfg = pub.config
+        cfg.password = nextPassword
+        lastSyncedHostPassword = nil
+        model.savePublicServer(cfg)
+    }
+
+    @objc private func commitHostPasswordAction(_ sender: Any?) {
+        commitHostPassword()
+        hostPasswordFocused = false
+        if let window = view.window, window.firstResponder === hostPasswordField.currentEditor() {
+            window.makeFirstResponder(nil)
+        }
+        updateHostActionButton()
+    }
+
+    private var isEditingHostPassword: Bool {
+        hostPasswordFocused || view.window?.firstResponder === hostPasswordField.currentEditor()
+    }
+
+    private func updateHostActionButton() {
+        let lang = AppLanguage.shared
+        let copied = renderedState?.publicServer.copied ?? false
+        let title = isEditingHostPassword
+            ? lang.t("public.save")
+            : lang.t(copied ? "public.copied" : "public.copyInfo")
+        hostCopyButton.configure(title: title)
+    }
+
     private func startRemoteConnection(savedFor store: PublicDeviceStore?) {
         guard connectButton.isEnabled else { return }
         let id = normalizedID
@@ -501,7 +693,15 @@ final class HubViewController: NSViewController {
             guard let self else { done(nil); return }
             self.model.setDirectPort(port, completion: done)
         }
-        publicCard.onSave = { [weak self] cfg in self?.model.savePublicServer(cfg) }
+        publicCard.onSave = { [weak self] cfg in
+            guard let self else { return }
+            var updated = cfg
+            if let pub = self.renderedState?.publicServer {
+                updated.password = self.resolvedHostPasswordDraft(for: pub)
+            }
+            self.lastSyncedHostPassword = nil
+            self.model.savePublicServer(updated)
+        }
 
         model.onChange = { [weak self] state in self?.render(state) }
 
@@ -522,6 +722,7 @@ final class HubViewController: NSViewController {
 
     func render(_ state: HubState, force: Bool = false) {
         guard force || state != renderedState else { return }
+        let tabChanged = renderedState?.shareTab != state.shareTab
         let reloadPeers = renderedState?.shareTab != state.shareTab || renderedState?.publicServer.config != state.publicServer.config ||
             renderedState?.publicServer.deviceID != state.publicServer.deviceID || renderedState?.languageCode != state.languageCode
         if reloadPeers && (state.shareTab == .publicServer || renderedState?.shareTab == .publicServer) {
@@ -542,27 +743,33 @@ final class HubViewController: NSViewController {
         publicTabBtn.update(selected: state.shareTab == .publicServer, active: pubActive)
         titlebarTabsContainer.isHidden = false
 
+        hostSection.isHidden = state.shareTab != .publicServer
         viewerSection.isHidden = state.shareTab != .publicServer
         refreshPublic.isHidden = state.shareTab != .publicServer
+        if tabChanged && state.shareTab == .publicServer,
+           view.window?.firstResponder === hostPasswordField.currentEditor() {
+            hostPasswordFocused = false
+            view.window?.makeFirstResponder(nil)
+        }
+        hostTitle.stringValue = lang.t("public.thisDevice")
         viewerTitle.stringValue = lang.t("public.viewer")
         let pub = state.publicServer
-        var infoParts: [String] = []
-        if !pub.deviceID.isEmpty {
-            infoParts.append("\(lang.t("public.deviceID")) \(pub.deviceID)")
+        hostIDField.stringValue = pub.deviceID.isEmpty ? "—" : pub.deviceID
+        hostIDField.textColor = pub.deviceID.isEmpty ? .secondaryLabelColor : .labelColor
+        hostPasswordField.placeholderString = lang.t("public.autoGenerated")
+        hostPasswordField.setAccessibilityLabel(lang.t("public.effectivePassword"))
+        let editingHostPassword = view.window?.firstResponder === hostPasswordField.currentEditor()
+        if !editingHostPassword && lastSyncedHostPassword != pub.effectivePassword {
+            lastSyncedHostPassword = pub.effectivePassword
+            hostPasswordField.stringValue = pub.effectivePassword
         }
-        if !pub.effectivePassword.isEmpty {
-            infoParts.append("\(lang.t("public.effectivePassword")) \(pub.effectivePassword)")
-        }
-        let showIdentity = !infoParts.isEmpty
-        viewerIdentityRow.isHidden = !showIdentity
-        viewerDivider.isHidden = !showIdentity
-        if showIdentity {
-            viewerIdentityLabel.stringValue = infoParts.joined(separator: " · ")
-            viewerCopyButton.configure(
-                title: lang.t(pub.copied ? "public.copied" : "public.copyInfo"),
-                leadingSymbol: pub.copied ? "checkmark" : "doc.on.doc"
-            )
-        }
+        let actionTitles = [lang.t("devices.connect"), lang.t("public.copyInfo"), lang.t("public.copied"), lang.t("public.save"), lang.t("public.paste")]
+        hostCopyButton.setStableWidth(forTitles: actionTitles)
+        connectButton.setStableWidth(forTitles: actionTitles)
+        updateHostActionButton()
+        connectButton.configure(title: lang.t("devices.connect"))
+        pasteButton.configure(title: lang.t("public.paste"))
+        pasteHintLabel.stringValue = lang.t("public.pasteHint")
         accessPassword.toolTip = lang.t("public.enter")
         accessPassword.placeholderString = lang.t("public.access")
         accessPassword.setAccessibilityLabel(lang.t("public.access"))
@@ -573,7 +780,6 @@ final class HubViewController: NSViewController {
         }
         remoteID.placeholderString = lang.t("public.target")
         remoteID.setAccessibilityLabel(lang.t("public.target"))
-        connectButton.configure(title: lang.t("devices.connect"))
 
         let online = tsActive || dnActive || pubActive
         let ready = online && permissionsReady
@@ -894,5 +1100,13 @@ final class HubViewController: NSViewController {
         let desired = sender.state == .on
         render(model.makeState(), force: true)
         model.setLaunchAtLogin(desired)
+    }
+}
+
+extension HubViewController: NSTextFieldDelegate {
+    func controlTextDidEndEditing(_ obj: Notification) {
+        if (obj.object as? NSTextField) === hostPasswordField {
+            commitHostPassword()
+        }
     }
 }

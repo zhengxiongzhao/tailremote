@@ -109,9 +109,52 @@ static void test_local_key_persistence_and_guards(void) {
     unsetenv("TAILREMOTE_SETTINGS_PATH");
 }
 
+static void test_public_settings_enabled_roundtrip(void) {
+    char tmpl[] = "/tmp/tr-pub-test-XXXXXX";
+    char *dir = mkdtemp(tmpl);
+    assert(dir != NULL);
+    char cfg_dir[PATH_MAX];
+    snprintf(cfg_dir, sizeof(cfg_dir), "%s/tailremote", dir);
+    assert(mkdir(cfg_dir, 0700) == 0);
+    char settings_path[PATH_MAX];
+    snprintf(settings_path, sizeof(settings_path), "%s/settings.json", cfg_dir);
+    assert(setenv("TAILREMOTE_SETTINGS_PATH", settings_path, 1) == 0);
+
+    tr_public_settings_t cfg = {0};
+    cfg.enabled = true;
+    snprintf(cfg.server_url, sizeof(cfg.server_url), "https://remote.example.com/");
+    snprintf(cfg.server_key, sizeof(cfg.server_key), "k1");
+    snprintf(cfg.password, sizeof(cfg.password), "pw1");
+    cfg.insecure_tls = true;
+    assert(tr_settings_save_public(&cfg));
+
+    tr_public_settings_t loaded = {0};
+    tr_settings_load_public(&loaded);
+    assert(loaded.enabled == true);
+    assert(strcmp(loaded.server_url, "https://remote.example.com") == 0);
+    assert(strcmp(loaded.server_key, "k1") == 0);
+    assert(strcmp(loaded.password, "pw1") == 0);
+    assert(loaded.insecure_tls == true);
+
+    cfg.enabled = false;
+    assert(tr_settings_save_public(&cfg));
+    tr_settings_load_public(&loaded);
+    assert(loaded.enabled == false);
+
+    char pub_path[PATH_MAX], lock_path[PATH_MAX];
+    snprintf(pub_path, sizeof(pub_path), "%s/public.env", cfg_dir);
+    snprintf(lock_path, sizeof(lock_path), "%s.lock", pub_path);
+    (void)unlink(pub_path);
+    (void)unlink(lock_path);
+    (void)rmdir(cfg_dir);
+    (void)rmdir(dir);
+    unsetenv("TAILREMOTE_SETTINGS_PATH");
+}
+
 int main(void) {
     test_local_key_validation();
     test_local_key_persistence_and_guards();
+    test_public_settings_enabled_roundtrip();
     printf("test_local_auth: PASS\n");
     return 0;
 }

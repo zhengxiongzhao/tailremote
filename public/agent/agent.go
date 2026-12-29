@@ -75,7 +75,7 @@ func DetectPlatform() string {
 // via local.key + /api/status (enabling Direct Network if needed), or settings.json.
 func DiscoverLocalHost(configDir string, localPort int) (hostAddr, token string, err error) {
 	if localPort <= 0 {
-		if runtime.GOOS == "darwin" {
+		if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 			localPort = 17581
 		} else {
 			localPort = 7442
@@ -86,6 +86,10 @@ func DiscoverLocalHost(configDir string, localPort int) (hostAddr, token string,
 		if configDir == "" {
 			if runtime.GOOS == "darwin" {
 				if dir, derr := os.UserConfigDir(); derr == nil {
+					configDir = filepath.Join(dir, "TailRemote")
+				}
+			} else if runtime.GOOS == "windows" {
+				if dir, derr := os.UserCacheDir(); derr == nil {
 					configDir = filepath.Join(dir, "TailRemote")
 				}
 			} else if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {

@@ -27,6 +27,19 @@ float toggleAnim = 0.0f;
 bool userResized = false;
 LARGE_INTEGER animLastQpc{}, animQpcFreq{};
 bool tsCopied = false, directCopied = false, tsAiCopied = false, dirAiCopied = false;
+bool pubCopied = false, pubHostPwFocused = false, pubServerDirty = false, pubBusy = false, pubPeersLoading = false;
+bool pubInsecureTls = false;
+std::wstring pubHostPw, pubRemoteId, pubRemotePw, pubServerUrl, pubServerKey;
+std::wstring pubViewerError, pubHostError;
+std::vector<tv::PublicPeer> pubPeers;
+std::string pubRemoveId, pubRemoveLabel;
+HWND pubHostPwHwnd = nullptr, pubRemoteIdHwnd = nullptr, pubRemotePwHwnd = nullptr,
+     pubServerUrlHwnd = nullptr, pubServerKeyHwnd = nullptr;
+HFONT pubEditFont = nullptr, pubMonoFont = nullptr;
+RECT pubThisDeviceRect{}, pubConnectCardRect{}, pubDevicesCardRect{}, pubServerCardRect{};
+RECT pubHostPwBoxRect{}, pubRemoteIdBoxRect{}, pubRemotePwBoxRect{}, pubServerUrlBoxRect{}, pubServerKeyBoxRect{};
+std::vector<RECT> pubPeerConnectRects, pubPeerRemoveRects;
+static int pressedPubConnect = -1, pressedPubRemove = -1;
 bool hasFetched = false;
 std::optional<bool> pending;
 bool discovering = false, stalePeers = false;
@@ -45,7 +58,7 @@ int width = 520, height = 434;
 std::optional<QrCode> qr;
 
 static std::vector<int> focusOrder() {
-    std::vector<int> order{TabTailscale, TabDirect, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole,
+    std::vector<int> order{TabTailscale, TabDirect, TabPublic, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole,
                            TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) order.push_back(id);
     order.insert(order.end(), {FooterVersion, RemoteUnlock, Login});
@@ -109,10 +122,19 @@ static int hitControl(POINT pt) {
         const auto &c = controls[id];
         if (!c.visible || !PtInRect(&c.rect, pt)) continue;
         if (c.scrollable && (pt.y < px(kHeaderH) || pt.y >= px(height - kFooterH))) continue;
-        if (c.scrollable && id < FirstPeer && pt.y >= pxf(82 + currentCardH) - scrollY) continue;
+        if (shareTab != ShareTab::Public && c.scrollable && id < FirstPeer && pt.y >= pxf(82 + currentCardH) - scrollY) continue;
         return id;
     }
     return 0;
+}
+
+static int hitPubPeerRect(const std::vector<RECT> &rects, POINT pt) {
+    if (shareTab != ShareTab::Public || !pubRemoveId.empty()) return -1;
+    if (pt.y < px(kHeaderH) || pt.y >= px(height - kFooterH)) return -1;
+    for (size_t i = 0; i < rects.size(); ++i) {
+        if (!IsRectEmpty(&rects[i]) && PtInRect(&rects[i], pt)) return int(i);
+    }
+    return -1;
 }
 
 static LRESULT onCreate(HWND w) {
@@ -125,7 +147,7 @@ static LRESULT onCreate(HWND w) {
     targetCardH = currentCardH;
     toggleAnim = model.directEnabled ? 1.0f : 0.0f;
 
-    tabAnim = shareTab == ShareTab::Direct ? 1.f : 0.f;
+    tabAnim = shareTab == ShareTab::Public ? 2.f : shareTab == ShareTab::Direct ? 1.f : 0.f;
     MARGINS margins{0, 0, 1, 0};
     DwmExtendFrameIntoClientArea(w, &margins);
     tooltipHwnd = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP,
@@ -153,6 +175,22 @@ static LRESULT onCreate(HWND w) {
 
 static LRESULT onLeftButtonDown(HWND w, LPARAM b) {
     POINT pt{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
+    if (int ci = hitPubPeerRect(pubPeerConnectRects, pt); ci >= 0) {
+        SetFocus(w);
+        pressedPubConnect = ci;
+        pressedPubRemove = -1;
+        pressedControl = 0;
+        SetCapture(w);
+        return 0;
+    }
+    if (int ri = hitPubPeerRect(pubPeerRemoveRects, pt); ri >= 0) {
+        SetFocus(w);
+        pressedPubRemove = ri;
+        pressedPubConnect = -1;
+        pressedControl = 0;
+        SetCapture(w);
+        return 0;
+    }
     if (int relayIdx = hitPeerRelay(pt); relayIdx >= 0) {
         SetFocus(w);
         pressedPeerRelay = relayIdx;
@@ -180,12 +218,18 @@ static LRESULT onLeftButtonDown(HWND w, LPARAM b) {
         keyboardFocus = false;
         SetCapture(w);
         InvalidateRect(w, nullptr, FALSE);
+    } else {
+        SetFocus(w);
     }
     return 0;
 }
 
 static LRESULT onLeftButtonUp(HWND w, LPARAM b) {
     POINT pt{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
+    int pubCi = pressedPubConnect;
+    pressedPubConnect = -1;
+    int pubRi = pressedPubRemove;
+    pressedPubRemove = -1;
     int relayIdx = pressedPeerRelay;
     pressedPeerRelay = -1;
     int nameIdx = pressedPeerName;
@@ -195,6 +239,30 @@ static LRESULT onLeftButtonUp(HWND w, LPARAM b) {
     if (GetCapture() == w) ReleaseCapture();
     hovered = hitControl(pt);
     InvalidateRect(w, nullptr, FALSE);
+    if (pubCi >= 0) {
+        if (pubCi == hitPubPeerRect(pubPeerConnectRects, pt) && size_t(pubCi) < pubPeers.size()) {
+            const auto &peer = pubPeers[size_t(pubCi)];
+            if (peer.hasSavedPassword) {
+                connectPublicDevice(peer.id, peer.savedPassword, true);
+            } else {
+                pubRemoteId = tv::i18n::toWide(peer.id);
+                pubRemotePw.clear();
+                if (pubRemoteIdHwnd) SetWindowTextW(pubRemoteIdHwnd, pubRemoteId.c_str());
+                if (pubRemotePwHwnd) SetWindowTextW(pubRemotePwHwnd, L"");
+                if (pubRemotePwHwnd) SetFocus(pubRemotePwHwnd);
+            }
+        }
+        return 0;
+    }
+    if (pubRi >= 0) {
+        if (pubRi == hitPubPeerRect(pubPeerRemoveRects, pt) && size_t(pubRi) < pubPeers.size()) {
+            const auto &peer = pubPeers[size_t(pubRi)];
+            pubRemoveId = peer.id;
+            pubRemoveLabel = peer.name.empty() ? peer.id : peer.name;
+            render(true);
+        }
+        return 0;
+    }
     if (relayIdx >= 0) {
         if (relayIdx == hitPeerRelay(pt)) openTroubleshootingDocs();
         return 0;
@@ -224,7 +292,8 @@ static LRESULT onHitTest(HWND w, WPARAM a, LPARAM b) {
     LRESULT hit = DefWindowProcW(w, WM_NCHITTEST, a, b);
     if (hit == HTCLIENT) {
         ScreenToClient(w, &pt);
-        return hitControl(pt) ? HTCLIENT : HTCAPTION;
+        return (hitControl(pt) || hitPubPeerRect(pubPeerConnectRects, pt) >= 0 ||
+                hitPubPeerRect(pubPeerRemoveRects, pt) >= 0) ? HTCLIENT : HTCAPTION;
     }
     if (hit == HTLEFT || hit == HTRIGHT)
         return HTBORDER;
@@ -410,11 +479,43 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
         }
         return 0;
     }
+    case WM_CTLCOLOREDIT: {
+        HDC hdc = reinterpret_cast<HDC>(a);
+        SetTextColor(hdc, ink);
+        SetBkColor(hdc, card);
+        if (theme.surfaceBrush) return reinterpret_cast<LRESULT>(theme.surfaceBrush);
+        break;
+    }
+    case WM_COMMAND: {
+        int cid = LOWORD(a);
+        int code = HIWORD(a);
+        HWND ctrl = reinterpret_cast<HWND>(b);
+        if (cid >= PubHostPwEdit && cid <= PubServerKeyEdit && ctrl) {
+            if (code == EN_SETFOCUS || code == EN_KILLFOCUS) {
+                if (cid == PubHostPwEdit) {
+                    pubHostPwFocused = (code == EN_SETFOCUS);
+                    invalidateControl(PubHostActionBtn);
+                }
+                InvalidateRect(w, nullptr, FALSE);
+            } else if (code == EN_CHANGE) {
+                std::wstring txt = getText(ctrl);
+                if (cid == PubHostPwEdit) pubHostPw = txt;
+                else if (cid == PubRemoteIdEdit) pubRemoteId = txt;
+                else if (cid == PubRemotePwEdit) pubRemotePw = txt;
+                else if (cid == PubServerUrlEdit) { pubServerUrl = txt; pubServerDirty = true; }
+                else if (cid == PubServerKeyEdit) { pubServerKey = txt; pubServerDirty = true; }
+            }
+            return 0;
+        }
+        break;
+    }
     case WM_TIMER:
         return handlePanelTimer(w, a);
     case WM_DESTROY:
-        for (UINT_PTR tid : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 11u, 12u, 13u, 14u})
+        for (UINT_PTR tid : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 11u, 12u, 13u, 14u, 15u})
             KillTimer(w, tid);
+        if (pubEditFont) { DeleteObject(pubEditFont); pubEditFont = nullptr; }
+        if (pubMonoFont) { DeleteObject(pubMonoFont); pubMonoFont = nullptr; }
         if (portWindow && IsWindow(portWindow))
             DestroyWindow(portWindow);
         if (vddWindow && IsWindow(vddWindow))
@@ -492,7 +593,7 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
     auto w = CreateWindowExW(
         0, mainClass, L"TailRemote",
-        WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
+        (WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX) | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(initW, work.right - work.left),
         std::min<int>(initH, work.bottom - work.top), nullptr, nullptr, instance, nullptr);
     if (!w) {
@@ -500,6 +601,19 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
         CloseHandle(mutex);
         return 1;
     }
+    auto mkEdit = [&](int cid, DWORD extraStyle = 0) -> HWND {
+        return CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL | extraStyle,
+                               0, 0, 10, 10, w, HMENU(INT_PTR(cid)), instance, nullptr);
+    };
+    pubHostPwHwnd = mkEdit(PubHostPwEdit);
+    pubRemoteIdHwnd = mkEdit(PubRemoteIdEdit);
+    pubRemotePwHwnd = mkEdit(PubRemotePwEdit, ES_PASSWORD);
+    pubServerUrlHwnd = mkEdit(PubServerUrlEdit);
+    pubServerKeyHwnd = mkEdit(PubServerKeyEdit);
+    SendMessageW(pubRemoteIdHwnd, EM_SETCUEBANNER, TRUE, LPARAM(T(tv::i18n::Key::PublicRemoteIdPlaceholder).c_str()));
+    SendMessageW(pubRemotePwHwnd, EM_SETCUEBANNER, TRUE, LPARAM(T(tv::i18n::Key::PublicAccessPwPlaceholder).c_str()));
+    SendMessageW(pubServerUrlHwnd, EM_SETCUEBANNER, TRUE, LPARAM(T(tv::i18n::Key::PublicServerUrlPlaceholder).c_str()));
+    SendMessageW(pubServerKeyHwnd, EM_SETCUEBANNER, TRUE, LPARAM(T(tv::i18n::Key::PublicServerKeyPlaceholder).c_str()));
     int actualDpi = GetDpiForWindow(w);
     if (actualDpi && actualDpi != dpi) {
         dpi = actualDpi;
@@ -521,6 +635,22 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     UpdateWindow(w);
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN) {
+            HWND foc = GetFocus();
+            if (foc && (foc == pubHostPwHwnd || foc == pubRemoteIdHwnd || foc == pubRemotePwHwnd ||
+                        foc == pubServerUrlHwnd || foc == pubServerKeyHwnd)) {
+                if (msg.wParam == VK_ESCAPE) {
+                    SetFocus(w);
+                    continue;
+                }
+                if (msg.wParam == VK_RETURN) {
+                    if (foc == pubHostPwHwnd) activate(PubHostActionBtn);
+                    else if (foc == pubRemoteIdHwnd || foc == pubRemotePwHwnd) activate(PubConnectBtn);
+                    else activate(PubSaveBtn);
+                    continue;
+                }
+            }
+        }
         if (portWindow && (msg.hwnd == portWindow || IsChild(portWindow, msg.hwnd))) {
             if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
                 DestroyWindow(portWindow);

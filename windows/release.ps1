@@ -65,7 +65,7 @@ $stage=Join-Path ([System.IO.Path]::GetTempPath()) ("TailRemote-stage-" + [Syste
 $bundle=Join-Path $stage 'TailRemote'
 New-Item -ItemType Directory -Force $bundle | Out-Null
 try {
-    $required=@('TailRemote.exe','tailremote.com')
+    $required=@('TailRemote.exe','tailremote.com','tailremote-agent.exe')
     foreach($name in $required){
         $src=Join-Path $out $name
         if(!(Test-Path -LiteralPath $src)){ throw "Missing required release file: $src" }

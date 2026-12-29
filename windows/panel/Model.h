@@ -36,6 +36,14 @@ struct Snapshot {
     int directPort = 7444;
     std::wstring directError;
     std::vector<DirectAddress> directAddresses;
+    bool publicEnabled = false;
+    std::string publicStatus = "off";
+    std::wstring publicError;
+    std::string publicDeviceId;
+    std::string publicEffectivePassword;
+    std::string publicServerUrl;
+    std::string publicServerKey;
+    bool publicInsecureTls = false;
     std::string language = tv::i18n::detectSystemLanguage();
     std::string deviceType = tv::deviceType();
     std::string skippedUpdateVersion;
@@ -168,6 +176,16 @@ inline Snapshot fetch(std::optional<bool> setting) {
         s.updateNotes = u.str("notes");
         s.updateProgress = u.num("progress", 0.0);
     }
+    if (auto p = status["public"]; p.isObject()) {
+        s.publicEnabled = p.boolean("enabled", false);
+        s.publicStatus = p.str("status", "off");
+        s.publicError = wide(p.str("error"));
+        s.publicDeviceId = p.str("deviceId");
+        s.publicEffectivePassword = p.str("effectivePassword");
+        s.publicServerUrl = p.str("serverUrl");
+        s.publicServerKey = p.str("serverKey");
+        s.publicInsecureTls = p.boolean("insecureTls", false);
+    }
     s.reachable = true;
     return s;
 }
@@ -180,6 +198,14 @@ inline std::optional<std::wstring> updateDirect(const std::string &payload) {
     if (!conn) return L"Host unavailable";
     std::string err;
     if (!request(conn, L"/api/direct", payload, &err))
+        return wide(err.empty() ? "host request failed" : err);
+    return std::nullopt;
+}
+inline std::optional<std::wstring> updatePublic(const std::string &payload) {
+    auto conn = tv::http::connectDirect(L"127.0.0.1", apiPort(), 2000, 2000, 2000, 6000);
+    if (!conn) return L"Host unavailable";
+    std::string err;
+    if (!request(conn, L"/api/public", payload, &err))
         return wide(err.empty() ? "host request failed" : err);
     return std::nullopt;
 }

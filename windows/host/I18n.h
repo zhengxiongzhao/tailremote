@@ -138,6 +138,26 @@ enum class Key {
     VddFailedBodyFmt, // "Could not set up virtual display: {error}"
     AiDirectFailed,
     AiTailscaleFailed,
+    PublicTab,
+    PublicThisDeviceTitle,
+    PublicConnectTitle,
+    PublicConnectBtn,
+    PublicPasteBtn,
+    PublicPasteHint,
+    PublicPasteEmpty,
+    PublicSaveBtn,
+    PublicCopyBtn,
+    PublicRemoteIdPlaceholder,
+    PublicAccessPwPlaceholder,
+    PublicServerTitle,
+    PublicServerUrlPlaceholder,
+    PublicServerKeyPlaceholder,
+    PublicInsecureTls,
+    PublicSaveAndShareBtn,
+    PublicRemoveBtn,
+    PublicRefreshBtn,
+    PublicMyDevicesEmpty,
+    PublicRemoveConfirmFmt,
 
     Count
 };

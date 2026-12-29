@@ -1,6 +1,6 @@
 pkgname=tailremote
 pkgver=2.4.0
-pkgrel=4
+pkgrel=6
 pkgdesc="Pure-C11 remote desktop host for Hyprland, Omarchy & Wayland over Tailscale"
 arch=('x86_64' 'aarch64')
 url="https://github.com/LewisOrton/tailremote"
@@ -45,8 +45,6 @@ package() {
         "${pkgdir}/usr/bin/tailremote"
     install -Dm644 "${root}/linux/packaging/tailremote-host.service" \
         "${pkgdir}/usr/lib/systemd/user/tailremote-host.service"
-    install -Dm644 "${root}/linux/packaging/tailremote-public.service" \
-        "${pkgdir}/usr/lib/systemd/user/tailremote-public.service"
     install -Dm755 "${root}/linux/packaging/waybar-tailremote.sh" \
         "${pkgdir}/usr/share/tailremote/waybar-tailremote.sh"
     install -Dm644 "${root}/linux/packaging/tailremote.desktop" \

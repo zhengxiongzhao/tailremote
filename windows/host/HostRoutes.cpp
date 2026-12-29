@@ -234,6 +234,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         std::string vddInstallErr;
         DirectConfig directCfgSnap;
         std::string directErrSnap;
+        PublicConfig publicCfgSnap;
+        std::string publicStatusSnap;
+        std::string publicErrSnap;
         std::vector<TailnetPeer> peersSnap;
         struct SessionRow {
             std::string id;
@@ -273,6 +276,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             }
             directCfgSnap = directCfg;
             directErrSnap = directError;
+            publicCfgSnap = state.publicCfg;
+            publicStatusSnap = state.publicStatus;
+            publicErrSnap = state.publicError;
             if (!cachedPeers.empty()) {
                 peersSnap = net.peers;
             }
@@ -341,6 +347,8 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
         }
         writeUpdateStatus(payload.addObj("update"), updateSnap);
         writeDirectStatus(payload.addObj("direct"), directCfgSnap, directErrSnap, hostLocal);
+        writePublicStatus(payload.addObj("public"), publicCfgSnap, loadPublicIdentity(),
+                          publicStatusSnap, publicErrSnap, hostLocal);
         writeLanList(payload.addArr("lan"), localLans);
         if (!cachedPeers.empty()) {
             struct WakeableRow {

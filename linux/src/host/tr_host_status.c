@@ -165,6 +165,24 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_obj_end(&jb);
     }
 
+    if (local && !host->cfg.direct_mode) {
+        const char *pstatus = "stopped";
+        if (host->public_cfg.enabled) {
+            if (host->public_agent_pid > 0) {
+                pstatus = "online";
+            } else if (host->public_error[0]) {
+                pstatus = "error";
+            } else {
+                pstatus = "connecting";
+            }
+        }
+        tr_jb_kv_obj_begin(&jb, "public");
+        tr_jb_kv_bool(&jb, "enabled", host->public_cfg.enabled);
+        tr_jb_kv_str(&jb, "status", pstatus);
+        if (host->public_error[0]) tr_jb_kv_str(&jb, "error", host->public_error);
+        tr_jb_obj_end(&jb);
+    }
+
     if (host->omarchy.detected) {
         tr_jb_kv_obj_begin(&jb, "omarchy");
         tr_jb_kv_str(&jb, "theme", host->omarchy.theme_name);

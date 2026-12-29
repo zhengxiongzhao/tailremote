@@ -2,6 +2,7 @@
 #include "host/tr_update.h"
 #include "tr_proc.h"
 #include "util/tr_hypr.h"
+#include <time.h>
 enum {
     TR_CLIP_OP_NONE = 0,
     TR_CLIP_OP_SHARE_URL = 1,
@@ -571,6 +572,7 @@ typedef struct {
     tr_wl_panel_t *panel;
     bool enable;
     bool saved;
+    uint16_t host_port;
     char remote_id[16], access[128];
     tr_public_settings_t cfg;
 } tr_public_job_t;
@@ -595,6 +597,13 @@ static bool run_systemctl_user_enable_now(bool enable, const char *unit) {
     return rc == 0 && code == 0;
 }
 
+static void cleanup_legacy_public_service(void) {
+    if (run_systemctl_user("is-active", "tailremote-public.service") ||
+        run_systemctl_user("is-enabled", "tailremote-public.service")) {
+        (void)run_systemctl_user_enable_now(false, "tailremote-public.service");
+    }
+}
+
 static void *public_worker_main(void *arg) {
     tr_public_job_t *job = (tr_public_job_t *)arg;
     tr_wl_panel_t *p = job->panel;
@@ -613,24 +622,64 @@ static void *public_worker_main(void *arg) {
         snprintf(toast, sizeof(toast), "%s", ok ? "Opening remote session..." :
                  http_code == 401 ? "Device offline or incorrect password" : "Could not reach the HTTPS server");
     } else if (job->enable) {
+        cleanup_legacy_public_service();
+        job->cfg.enabled = true;
         if (!tr_settings_save_public(&job->cfg)) {
             ok = false;
             snprintf(toast, sizeof(toast), "Failed to save public.env");
         } else {
-            (void)run_systemctl_user_enable_now(true, "tailremote-host.service");
-            if (!run_systemctl_user_enable_now(true, "tailremote-public.service") ||
-                !run_systemctl_user("restart", "tailremote-public.service")) {
-                ok = false;
-                snprintf(toast, sizeof(toast), "Saved config; failed to start tailremote-public.service");
-            } else {
+            bool host_was_active = run_systemctl_user("is-active", "tailremote-host.service");
+            if (!host_was_active || !run_systemctl_user("is-enabled", "tailremote-host.service")) {
+                (void)run_systemctl_user_enable_now(true, "tailremote-host.service");
+            }
+            tr_jb_t jb;
+            tr_jb_init(&jb, 512);
+            tr_jb_obj_begin(&jb);
+            tr_jb_kv_bool(&jb, "enabled", true);
+            tr_jb_kv_str(&jb, "serverUrl", job->cfg.server_url);
+            tr_jb_kv_str(&jb, "serverKey", job->cfg.server_key);
+            tr_jb_kv_str(&jb, "password", job->cfg.password);
+            tr_jb_kv_bool(&jb, "insecureTls", job->cfg.insecure_tls);
+            tr_jb_obj_end(&jb);
+            char *payload = tr_jb_take(&jb, NULL);
+            uint16_t port = job->host_port ? job->host_port : 7442;
+            char err[128] = {0};
+            bool posted = false;
+            if (payload) {
+                int tries = host_was_active ? 1 : 6;
+                for (int i = 0; i < tries; ++i) {
+                    if (tr_panel_post_local_public(port, payload, NULL, err, sizeof(err))) {
+                        posted = true;
+                        break;
+                    }
+                    if (err[0]) break;
+                    struct timespec ts = { .tv_sec = 0, .tv_nsec = 250000000L };
+                    nanosleep(&ts, NULL);
+                }
+                free(payload);
+            }
+            if (posted) {
                 snprintf(toast, sizeof(toast), "Public server connected");
+            } else if (err[0]) {
+                ok = false;
+                snprintf(toast, sizeof(toast), "%s", err);
+            } else if (run_systemctl_user("is-active", "tailremote-host.service")) {
+                snprintf(toast, sizeof(toast), "Public server connected");
+            } else {
+                ok = false;
+                snprintf(toast, sizeof(toast), "Saved config; failed to start tailremote-host.service");
             }
         }
     } else {
-        if (!run_systemctl_user_enable_now(false, "tailremote-public.service")) {
+        cleanup_legacy_public_service();
+        job->cfg.enabled = false;
+        if (!tr_settings_save_public(&job->cfg)) {
             ok = false;
-            snprintf(toast, sizeof(toast), "Failed to stop tailremote-public.service");
+            snprintf(toast, sizeof(toast), "Failed to save public.env");
         } else {
+            uint16_t port = job->host_port ? job->host_port : 7442;
+            char err[128] = {0};
+            (void)tr_panel_post_local_public(port, "{\"enabled\":false}", NULL, err, sizeof(err));
             snprintf(toast, sizeof(toast), "Public server stopped");
         }
     }
@@ -697,6 +746,7 @@ void tr_panel_poll_public_result(tr_wl_panel_t *p) {
         p->state.public_status = target ? TR_PUBLIC_ONLINE : TR_PUBLIC_STOPPED;
         p->state.public_error[0] = '\0';
         p->state.public_dirty = false;
+        p->state.public_host_pw_dirty = false;
         if (target) {
             snprintf(p->state.public_saved_server_url, sizeof(p->state.public_saved_server_url),
                      "%s", p->state.public_server_url);
@@ -750,6 +800,7 @@ static void action_public_apply(tr_wl_panel_t *p, bool enable) {
         p->state.public_enabled = enable;
         p->state.public_status = enable ? TR_PUBLIC_ONLINE : TR_PUBLIC_STOPPED;
         p->state.public_dirty = false;
+        p->state.public_host_pw_dirty = false;
         tr_panel_relayout(p);
         return;
     }
@@ -759,6 +810,8 @@ static void action_public_apply(tr_wl_panel_t *p, bool enable) {
     if (!job) return;
     job->panel = p;
     job->enable = enable;
+    job->host_port = p->state.host_port;
+    job->cfg.enabled = enable;
     snprintf(job->cfg.server_url, sizeof(job->cfg.server_url), "%s", p->state.public_server_url);
     snprintf(job->cfg.server_key, sizeof(job->cfg.server_key), "%s", p->state.public_server_key);
     snprintf(job->cfg.password, sizeof(job->cfg.password), "%s", p->state.public_password);
@@ -892,6 +945,33 @@ static void action_public_connect_remote(tr_wl_panel_t *p, bool use_saved) {
     tr_panel_relayout(p);
 }
 
+void tr_panel_commit_host_password(tr_wl_panel_t *p) {
+    if (!p) return;
+    if (strcmp(p->state.public_password, p->state.public_device_pw) == 0) {
+        p->state.public_password[0] = '\0';
+    }
+    if (!p->state.public_host_pw_dirty) return;
+    p->state.public_host_pw_dirty = false;
+    if (p->cfg.fuzz_steps > 0) {
+        p->state.public_dirty = false;
+        return;
+    }
+    if (p->state.public_enabled) {
+        action_public_apply(p, true);
+    } else {
+        tr_public_settings_t cfg = {0};
+        cfg.enabled = false;
+        snprintf(cfg.server_url, sizeof(cfg.server_url), "%s", p->state.public_server_url);
+        snprintf(cfg.server_key, sizeof(cfg.server_key), "%s", p->state.public_server_key);
+        snprintf(cfg.password, sizeof(cfg.password), "%s", p->state.public_password);
+        cfg.insecure_tls = p->state.public_insecure_tls;
+        if (tr_settings_save_public(&cfg)) {
+            p->state.public_dirty = false;
+            tr_panel_show_toast(p, "Host password saved", 1600);
+        }
+    }
+}
+
 static void action_public_copy_info(tr_wl_panel_t *p) {
     const char *pw = p->state.public_password[0] ? p->state.public_password : p->state.public_device_pw;
     if (!p->state.public_server_url[0] && !p->state.public_device_id[0]) {
@@ -911,6 +991,29 @@ static void action_public_copy_info(tr_wl_panel_t *p) {
     }
 }
 
+static void action_public_paste_info(tr_wl_panel_t *p) {
+    char clip[512];
+    if (!tr_omarchy_paste_text(clip, sizeof(clip))) {
+        tr_panel_show_toast(p, "Clipboard empty or wl-paste missing", 1800);
+        return;
+    }
+    char id[16], pw[128], url[256];
+    if (!tr_panel_parse_public_info(clip, id, sizeof(id), pw, sizeof(pw), url, sizeof(url))) {
+        snprintf(p->state.public_viewer_error, sizeof(p->state.public_viewer_error),
+                 "No valid device ID found in clipboard");
+        tr_panel_relayout(p);
+        return;
+    }
+    snprintf(p->state.public_remote_id, sizeof(p->state.public_remote_id), "%s", id);
+    snprintf(p->state.public_access, sizeof(p->state.public_access), "%s", pw);
+    if (!p->state.public_server_url[0] && url[0]) {
+        snprintf(p->state.public_server_url, sizeof(p->state.public_server_url), "%s", url);
+        p->state.public_dirty = true;
+    }
+    p->state.public_viewer_error[0] = '\0';
+    tr_panel_relayout(p);
+}
+
 void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     if (p->state.port_editing && hit.kind != TR_HIT_DIRECT_PORT) {
         p->state.port_editing = false;
@@ -918,11 +1021,14 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         p->dirty = true;
     }
     if (p->state.focus != TR_FOCUS_NONE &&
+        hit.kind != TR_HIT_PUBLIC_HOST_PW &&
         hit.kind != TR_HIT_PUBLIC_REMOTE_ID &&
         hit.kind != TR_HIT_PUBLIC_ACCESS &&
         hit.kind != TR_HIT_PUBLIC_SERVER_URL &&
-        hit.kind != TR_HIT_PUBLIC_SERVER_KEY &&
-        hit.kind != TR_HIT_PUBLIC_PASSWORD) {
+        hit.kind != TR_HIT_PUBLIC_SERVER_KEY) {
+        if (p->state.focus == TR_FOCUS_PUBLIC_HOST_PW) {
+            tr_panel_commit_host_password(p);
+        }
         p->state.focus = TR_FOCUS_NONE;
         p->state.focus_select_all = false;
         p->dirty = true;
@@ -1038,6 +1144,17 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
             tr_panel_relayout(p);
         }
         break;
+    case TR_HIT_PUBLIC_HOST_PW:
+        if (p->state.public_password[0] == '\0' && p->state.public_device_pw[0] != '\0') {
+            snprintf(p->state.public_password, sizeof(p->state.public_password), "%s",
+                     p->state.public_device_pw);
+            p->state.focus_select_all = true;
+        } else {
+            p->state.focus_select_all = false;
+        }
+        p->state.focus = TR_FOCUS_PUBLIC_HOST_PW;
+        p->dirty = true;
+        break;
     case TR_HIT_PUBLIC_REMOTE_ID:
         p->state.focus = TR_FOCUS_PUBLIC_REMOTE_ID;
         p->state.focus_select_all = false;
@@ -1053,11 +1170,6 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
         p->state.focus_select_all = false;
         p->dirty = true;
         break;
-    case TR_HIT_PUBLIC_PASSWORD:
-        p->state.focus = TR_FOCUS_PUBLIC_PASSWORD;
-        p->state.focus_select_all = false;
-        p->dirty = true;
-        break;
     case TR_HIT_PUBLIC_INSECURE_TLS:
         p->state.public_insecure_tls = !p->state.public_insecure_tls;
         p->state.public_dirty = true;
@@ -1069,11 +1181,18 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     case TR_HIT_PUBLIC_SAVE:
         action_public_apply(p, true);
         break;
+    case TR_HIT_PUBLIC_HOST_SAVE:
+        tr_panel_commit_host_password(p);
+        break;
     case TR_HIT_PUBLIC_COPY:
+        tr_panel_commit_host_password(p);
         action_public_copy_info(p);
         break;
     case TR_HIT_PUBLIC_CONNECT:
         action_public_connect_remote(p, false);
+        break;
+    case TR_HIT_PUBLIC_PASTE:
+        action_public_paste_info(p);
         break;
     case TR_HIT_COPY_BTN:
     case TR_HIT_QR_BADGE:

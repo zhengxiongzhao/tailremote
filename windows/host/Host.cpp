@@ -4,6 +4,7 @@
 #include "mdns/DirectMdns.h"
 #include "DisplayModes.h"
 #include "Firewall.h"
+#include "I18n.h"
 #include "Service.h"
 #include "SettingsStore.h"
 #include "VirtualDisplay.h"
@@ -11,6 +12,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cwchar>
 #include <objbase.h>
 #include <roapi.h>
 #include <thread>
@@ -158,6 +160,8 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         state.directCfg.token = generateDirectToken();
         if (!state.directCfg.token.empty()) saveDirectConfig(state.directCfg);
     }
+    state.publicCfg = test ? PublicConfig{} : loadPublicConfig();
+    if (!test && state.publicCfg.enabled) state.publicStatus = "starting";
     state.restorePending = state.physicalModes;
 
     http::Server server;
@@ -171,11 +175,17 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     std::unique_ptr<http::Server> directServer;
     std::thread directThread;
     DirectMdnsAdvertiser directMdns;
+    std::mutex publicAgentMutex;
+    HANDLE publicAgentHandle = nullptr;
+    Clock::time_point publicAgentLastAttempt{};
 
     auto& mutex = state.mutex;
     auto& net = state.net;
     auto& directCfg = state.directCfg;
     auto& directError = state.directError;
+    auto& publicCfg = state.publicCfg;
+    auto& publicStatus = state.publicStatus;
+    auto& publicError = state.publicError;
     auto& lastSessionError = state.lastSessionError;
     auto& lastSessionErrorAtMs = state.lastSessionErrorAtMs;
     auto& authFailures = state.authFailures;
@@ -344,6 +354,88 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         if (directThread.joinable()) directThread.join();
         directServer.reset();
         boundDirectPort = 0;
+    };
+    auto stopPublicAgentLocked = [&]() {
+        if (publicAgentHandle != nullptr) {
+            TerminateProcess(publicAgentHandle, 0);
+            WaitForSingleObject(publicAgentHandle, 2000);
+            CloseHandle(publicAgentHandle);
+            publicAgentHandle = nullptr;
+        }
+    };
+    auto buildPublicEnvBlock = [&](const PublicConfig& cfg) {
+        std::vector<std::wstring> entries;
+        if (LPWCH env = GetEnvironmentStringsW()) {
+            for (const wchar_t* p = env; *p; p += std::wcslen(p) + 1) {
+                std::wstring entry(p);
+                auto eq = entry.find(L'=');
+                if (eq != std::wstring::npos && eq > 0) {
+                    std::wstring key = entry.substr(0, eq);
+                    if (_wcsicmp(key.c_str(), L"TR_SERVER") == 0 ||
+                        _wcsicmp(key.c_str(), L"TR_SERVER_KEY") == 0 ||
+                        _wcsicmp(key.c_str(), L"TR_PASSWORD") == 0 ||
+                        _wcsicmp(key.c_str(), L"TR_INSECURE_TLS") == 0 ||
+                        _wcsicmp(key.c_str(), L"TAILREMOTE_SETTINGS_PATH") == 0) {
+                        continue;
+                    }
+                }
+                entries.push_back(std::move(entry));
+            }
+            FreeEnvironmentStringsW(env);
+        }
+        std::wstring settingsPath = fs::join(fs::parentPath(settings::defaultLocalKeyPath()), L"settings.json");
+        entries.push_back(L"TR_SERVER=" + i18n::toWide(cfg.serverUrl));
+        entries.push_back(L"TR_SERVER_KEY=" + i18n::toWide(cfg.serverKey));
+        entries.push_back(L"TR_PASSWORD=" + i18n::toWide(cfg.password));
+        entries.push_back(std::wstring(L"TR_INSECURE_TLS=") + (cfg.insecureTls ? L"1" : L"0"));
+        entries.push_back(L"TAILREMOTE_SETTINGS_PATH=" + settingsPath);
+        std::wstring block;
+        for (const auto& e : entries) {
+            block.append(e);
+            block.push_back(L'\0');
+        }
+        block.push_back(L'\0');
+        return block;
+    };
+    auto startPublicAgentLocked = [&](const PublicConfig& cfg) -> bool {
+        stopPublicAgentLocked();
+        publicAgentLastAttempt = Clock::now();
+        wchar_t exeBuf[MAX_PATH]{};
+        DWORD n = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH) {
+            std::lock_guard lock(mutex);
+            publicStatus = "error";
+            publicError = "Could not locate TailRemote executable";
+            return false;
+        }
+        std::wstring agentExe = fs::join(fs::parentPath(std::wstring(exeBuf, n)), L"tailremote-agent.exe");
+        if (!fs::exists(agentExe)) {
+            std::lock_guard lock(mutex);
+            publicStatus = "error";
+            publicError = "tailremote-agent.exe not found";
+            return false;
+        }
+        std::wstring cmdLine = L"\"" + agentExe + L"\" --local-port " + std::to_wstring(state.port) +
+                               L" --identity \"" + publicIdentityPath() + L"\"";
+        std::wstring envBlock = buildPublicEnvBlock(cfg);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessW(agentExe.c_str(), cmdLine.data(), nullptr, nullptr, FALSE,
+                            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                            envBlock.data(), nullptr, &si, &pi)) {
+            DWORD err = GetLastError();
+            std::lock_guard lock(mutex);
+            publicStatus = "error";
+            publicError = "Failed to start tailremote-agent.exe (error " + std::to_string(err) + ")";
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        publicAgentHandle = pi.hProcess;
+        std::lock_guard lock(mutex);
+        publicStatus = "starting";
+        publicError.clear();
+        return true;
     };
 
     bool directFirewallSynced = true;
@@ -533,6 +625,56 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         }
         // Release revoked Direct sessions after both locks.
     });
+    server.Post("/api/public", [&](const Req& r, Res& res){
+        if (!state.local(r) || (test && !options)) return replyError(res, "Local access required.", 403);
+        auto bodyDoc = parseBody(r.body);
+        if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
+        auto body = bodyDoc.root();
+        if (!body.isObject()) return replyError(res, "Expected a JSON object", 400);
+
+        PublicConfig next;
+        {
+            std::lock_guard lock(mutex);
+            next = publicCfg;
+        }
+        if (body["enabled"].isBool()) next.enabled = body.boolean("enabled");
+        if (body["serverUrl"].isString()) next.serverUrl = normalizePublicServerUrl(body.str("serverUrl"));
+        if (body["serverKey"].isString()) next.serverKey = body.str("serverKey");
+        if (body["password"].isString()) next.password = body.str("password");
+        if (body["insecureTls"].isBool()) next.insecureTls = body.boolean("insecureTls");
+        if (next.password.empty()) next.password = generatePublicPassword();
+        if (next.enabled && !isValidPublicServerUrl(next.serverUrl)) {
+            return replyError(res, "Valid HTTPS/HTTP server URL is required.", 400);
+        }
+        std::string saveErr;
+        if (!test && !savePublicConfig(next, &saveErr)) {
+            return replyError(res, saveErr.empty() ? "Failed to save public settings" : saveErr, 500);
+        }
+        {
+            std::lock_guard lock(mutex);
+            publicCfg = next;
+        }
+        if (!test) {
+            std::lock_guard plock(publicAgentMutex);
+            if (next.enabled) {
+                startPublicAgentLocked(next);
+            } else {
+                stopPublicAgentLocked();
+                std::lock_guard lock(mutex);
+                publicStatus = "off";
+                publicError.clear();
+            }
+        }
+        std::string st, err;
+        {
+            std::lock_guard lock(mutex);
+            st = publicStatus;
+            err = publicError;
+        }
+        auto doc = publicStatusDoc(next, loadPublicIdentity(), st, err, true);
+        doc.root().set("ok", true);
+        reply(res, doc);
+    });
     if (state.port == 0) state.port = server.bind_to_any_port("127.0.0.1");
     else if (!server.bind_to_port("127.0.0.1", state.port)) state.port = -1;
     if (state.port <= 0) {
@@ -545,6 +687,10 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
         if (!applyDirectConfigLocked(directCfg, false)) {
             directBindPending.store(true, std::memory_order_release);
         }
+    }
+    if (!test && publicCfg.enabled && isValidPublicServerUrl(publicCfg.serverUrl)) {
+        std::lock_guard plock(publicAgentMutex);
+        startPublicAgentLocked(publicCfg);
     }
     rtc.startHevcProbe();
     if (test) refresh();
@@ -622,6 +768,36 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             if (!test && ticks % 25 == 0) {
                 settings::refreshLocalKeyAcl({}, true);
             }
+            if (!test && ticks % 5 == 0) {
+                PublicConfig pcfgSnap;
+                {
+                    std::lock_guard lock(mutex);
+                    pcfgSnap = publicCfg;
+                }
+                std::lock_guard plock(publicAgentMutex);
+                if (pcfgSnap.enabled && isValidPublicServerUrl(pcfgSnap.serverUrl)) {
+                    if (publicAgentHandle != nullptr) {
+                        if (WaitForSingleObject(publicAgentHandle, 0) == WAIT_OBJECT_0) {
+                            CloseHandle(publicAgentHandle);
+                            publicAgentHandle = nullptr;
+                            std::lock_guard lock(mutex);
+                            publicStatus = "error";
+                            publicError = "Public agent exited";
+                        } else if (!loadPublicIdentity().deviceId.empty()) {
+                            std::lock_guard lock(mutex);
+                            publicStatus = "connected";
+                            publicError.clear();
+                        }
+                    } else if (Clock::now() - publicAgentLastAttempt >= std::chrono::seconds(5)) {
+                        startPublicAgentLocked(pcfgSnap);
+                    }
+                } else if (publicAgentHandle != nullptr) {
+                    stopPublicAgentLocked();
+                    std::lock_guard lock(mutex);
+                    publicStatus = "off";
+                    publicError.clear();
+                }
+            }
             if (!test && ticks == 75 && !rtc.hevcSupported()) {
                 HRESULT hrCom = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
                 rtc.ensureHevcSupported();
@@ -655,6 +831,10 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     if (options && options->listening) options->listening(state.port);
     server.listen_after_bind();
     stopDirectServer();
+    {
+        std::lock_guard plock(publicAgentMutex);
+        stopPublicAgentLocked();
+    }
     maintenance.request_stop();
     maintenance.join();
     directMdns.stop();

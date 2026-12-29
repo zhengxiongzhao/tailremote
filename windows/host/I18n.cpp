@@ -151,7 +151,27 @@ constexpr char kEnBlob[] =
     "Virtual Display Error\0"
     "Could not set up virtual display: {error}\0"
     "Direct network couldn’t start on this port.\0"
-    "Tailscale connection hit an unexpected issue.\0";
+    "Tailscale connection hit an unexpected issue.\0"
+    "Public\0"
+    "This Device\0"
+    "Connect to Remote Device\0"
+    "Connect\0"
+    "Paste\0"
+    "Paste device info, then click Connect\0"
+    "No valid device ID found in clipboard.\0"
+    "Save\0"
+    "Copy\0"
+    "Remote device ID\0"
+    "Access password\0"
+    "Public Server\0"
+    "https://relay.example.com\0"
+    "Server key (optional)\0"
+    "Skip TLS certificate verification\0"
+    "Save & Share\0"
+    "Remove\0"
+    "Refresh\0"
+    "No devices found on this server.\0"
+    "Remove {name} from My Devices?\0";
 
 constexpr char kZhHansBlob[] =
     "TailRemote\0"
@@ -966,6 +986,31 @@ std::wstring tr(std::string_view lang, Key key) {
     int idx = langIndex(resolved);
     size_t k = static_cast<size_t>(key);
     if (k >= kKeyCount) return {};
+    if (idx == 1 && k >= kLocalizedCount) {
+        switch (key) {
+        case Key::PublicTab: return L"公网";
+        case Key::PublicThisDeviceTitle: return L"本机信息";
+        case Key::PublicConnectTitle: return L"连接远程设备";
+        case Key::PublicConnectBtn: return L"连接";
+        case Key::PublicPasteBtn: return L"粘贴";
+        case Key::PublicPasteHint: return L"粘贴本机信息后点击连接";
+        case Key::PublicPasteEmpty: return L"剪贴板中未找到有效的设备 ID。";
+        case Key::PublicSaveBtn: return L"保存";
+        case Key::PublicCopyBtn: return L"复制";
+        case Key::PublicRemoteIdPlaceholder: return L"远程设备 ID";
+        case Key::PublicAccessPwPlaceholder: return L"访问密码";
+        case Key::PublicServerTitle: return L"公网服务器";
+        case Key::PublicServerUrlPlaceholder: return L"https://relay.example.com";
+        case Key::PublicServerKeyPlaceholder: return L"服务器密钥（可选）";
+        case Key::PublicInsecureTls: return L"跳过 TLS 证书验证";
+        case Key::PublicSaveAndShareBtn: return L"保存并共享";
+        case Key::PublicRemoveBtn: return L"删除";
+        case Key::PublicRefreshBtn: return L"刷新";
+        case Key::PublicMyDevicesEmpty: return L"当前服务器暂无设备。";
+        case Key::PublicRemoveConfirmFmt: return L"确定从我的设备中删除 {name} 吗？";
+        default: break;
+        }
+    }
     std::string_view s = lookupBlob(kBlobs[idx], k);
     if (s.empty() && idx != 0) s = lookupBlob(kBlobs[0], k);
     return toWide(s);

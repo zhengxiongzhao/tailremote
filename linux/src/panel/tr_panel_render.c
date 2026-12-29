@@ -183,38 +183,57 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
         g->rectangle(cr, l->content_x, top, l->content_w, l->footer.y - top);
         g->clip(cr);
         g->translate(cr, 0, -scroll_y);
-        /* 1. Compact Connect to Remote Device card */
+        const tr_text_style_t f_cinput = { "Inter, Sans", 13.0, TR_PANGO_WEIGHT_MEDIUM, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_MIDDLE };
+        const tr_text_style_t f_cbtn = { "Inter, Sans", 13.0, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_CENTER, TR_PANGO_ELLIPSIZE_END };
+
+        /* 1. This Device card */
+        tr_panel_draw_text_box(g, cr, "This Device",
+                               l->content_x + (double)TR_OUTER_MARGIN + 2.0, l->public_host_title_y,
+                               240.0, 20.0, &f_section, pal->fg_secondary);
+        tr_panel_draw_card(g, cr, l->public_host_card, pal);
+        tr_panel_fill_stroke_rounded_rect(g, cr, l->public_host_id_box.x, l->public_host_id_box.y,
+                                          34.0, 34.0, 9.0,
+                                          pal->accent_bg, tr_panel_rgba_make(0, 0, 0, 0), 0.0);
+        tr_panel_draw_icon_device(g, cr, l->public_host_id_box.x + 17.0, l->public_host_id_box.y + 17.0,
+                                  true, pal->accent_icon);
+        double tag_x = l->public_host_id_box.x + 34.0 + 8.0;
+        double tag_y = l->public_host_id_box.y + 7.0;
+        const tr_text_style_t f_id_tag = { "Inter, Sans", 10.5, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_CENTER, TR_PANGO_ELLIPSIZE_NONE };
+        const tr_text_style_t f_id_val = { "JetBrains Mono, Monospace", 13.0, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_MIDDLE };
+        tr_panel_fill_stroke_rounded_rect(g, cr, tag_x, tag_y, 22.0, 20.0, 6.0,
+                                          tr_panel_rgba_with_alpha(pal->fg, pal->is_light ? 0.06 : 0.08),
+                                          tr_panel_rgba_make(0, 0, 0, 0), 0.0);
+        tr_panel_draw_text_box(g, cr, "ID", tag_x, tag_y, 22.0, 20.0, &f_id_tag, pal->fg_secondary);
+        double id_tx = tag_x + 22.0 + 6.0;
+        double id_tw = l->public_host_id_box.x + l->public_host_id_box.w - id_tx;
+        tr_panel_draw_text_box(g, cr, st->public_device_id[0] ? st->public_device_id : "—",
+                               id_tx, l->public_host_id_box.y,
+                               id_tw, l->public_host_id_box.h,
+                               &f_id_val, st->public_device_id[0] ? pal->fg : pal->fg_muted);
+        const char *host_pw_disp = st->public_password[0] ? st->public_password : st->public_device_pw;
+        draw_text_field(g, cr, l->public_host_pw_box, host_pw_disp,
+                        "Auto-generated", false,
+                        st->focus == TR_FOCUS_PUBLIC_HOST_PW, st->focus_select_all,
+                        hovered.kind == TR_HIT_PUBLIC_HOST_PW, &f_cinput, pal);
+        bool host_editing = (st->focus == TR_FOCUS_PUBLIC_HOST_PW);
+        bool pub_copied = (!host_editing && now_ms < st->public_copied_until_ms);
+        tr_hit_kind_t hbtn_hit = host_editing ? TR_HIT_PUBLIC_HOST_SAVE : TR_HIT_PUBLIC_COPY;
+        const char *hbtn_label = host_editing ? "Save" : (pub_copied ? "Copied" : "Copy");
+        tr_panel_draw_secondary_btn(g, cr, l->public_copy_btn, hbtn_label,
+                                    false, hovered.kind == hbtn_hit,
+                                    pressed.kind == hbtn_hit, &f_cbtn, pal);
+
+        /* 2. Compact Connect to Remote Device card */
         tr_panel_draw_text_box(g, cr, "Connect to Remote Device",
                                l->content_x + (double)TR_OUTER_MARGIN + 2.0, l->share_title_y,
                                240.0, 20.0, &f_section, pal->fg_secondary);
         tr_panel_draw_card(g, cr, l->public_connect_card, pal);
-        if (st->public_device_id[0] || st->public_device_pw[0]) {
-            const char *active_pw = st->public_password[0] ? st->public_password : st->public_device_pw;
-            char info[160];
-            snprintf(info, sizeof(info), "ID %s · Password %s",
-                     st->public_device_id[0] ? st->public_device_id : "—",
-                     active_pw[0] ? active_pw : "—");
-            double ix = l->public_connect_card.x + 14.0;
-            double iw = l->public_copy_btn.x - ix - 10.0;
-            if (iw < 40.0) iw = 40.0;
-            tr_text_style_t f_id = { "JetBrains Mono, Monospace", 12.0, TR_PANGO_WEIGHT_MEDIUM, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_END };
-            tr_panel_draw_text_box(g, cr, info, ix, l->public_identity_y, iw, 20.0, &f_id, pal->fg);
-            bool pub_copied = (now_ms < st->public_copied_until_ms);
-            tr_panel_draw_secondary_btn(g, cr, l->public_copy_btn,
-                                        pub_copied ? "Copied" : "Copy Info",
-                                        false, hovered.kind == TR_HIT_PUBLIC_COPY,
-                                        pressed.kind == TR_HIT_PUBLIC_COPY, &f_pbtn, pal);
-            tr_panel_draw_hline(g, cr, l->public_connect_card.x + 14.0,
-                                l->public_connect_card.x + l->public_connect_card.w - 14.0,
-                                l->public_connect_card.y + 48.5, pal->divider);
-        }
-        const tr_text_style_t f_cinput = { "Inter, Sans", 13.0, TR_PANGO_WEIGHT_MEDIUM, TR_PANGO_ALIGN_LEFT, TR_PANGO_ELLIPSIZE_MIDDLE };
         draw_text_field(g, cr, l->public_remote_id_box, st->public_remote_id,
-                        "Remote device ID", false,
+                        "Device ID", false,
                         st->focus == TR_FOCUS_PUBLIC_REMOTE_ID, st->focus_select_all,
                         hovered.kind == TR_HIT_PUBLIC_REMOTE_ID, &f_cinput, pal);
         draw_text_field(g, cr, l->public_access_box, st->public_access,
-                        "Access password", true,
+                        "Password", true,
                         st->focus == TR_FOCUS_PUBLIC_ACCESS, st->focus_select_all,
                         hovered.kind == TR_HIT_PUBLIC_ACCESS, &f_cinput, pal);
         bool c_busy = st->public_connecting;
@@ -225,7 +244,6 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                        : c_hot  ? pal->accent_hover
                                 : pal->accent;
         tr_panel_draw_primary_btn_chrome(g, cr, l->public_connect_btn, 8.0, c_bg, pal);
-        const tr_text_style_t f_cbtn = { "Inter, Sans", 13.0, TR_PANGO_WEIGHT_SEMIBOLD, TR_PANGO_ALIGN_CENTER, TR_PANGO_ELLIPSIZE_END };
         tr_panel_draw_text_box(g, cr, c_busy ? "..." : "Connect",
                                l->public_connect_btn.x, l->public_connect_btn.y,
                                l->public_connect_btn.w, l->public_connect_btn.h, &f_cbtn, pal->accent_fg);
@@ -234,6 +252,15 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                                    l->public_connect_card.x + 14.0, l->public_viewer_error_y,
                                    l->public_connect_card.w - 28.0, 16.0, &f_sub, pal->destructive);
         }
+        double hint_w = l->public_paste_btn.x - (l->public_connect_card.x + 14.0) - 8.0;
+        if (hint_w > 20.0) {
+            tr_panel_draw_text_box(g, cr, "Paste device info, then click Connect",
+                                   l->public_connect_card.x + 14.0, l->public_paste_row_y,
+                                   hint_w, l->public_paste_btn.h, &f_hint, pal->fg_secondary);
+        }
+        tr_panel_draw_secondary_btn(g, cr, l->public_paste_btn, "Paste", false,
+                                    hovered.kind == TR_HIT_PUBLIC_PASTE,
+                                    pressed.kind == TR_HIT_PUBLIC_PASTE, &f_pbtn, pal);
 
         /* 2. My Devices section (shared peers_card style, above Public Server) */
         tr_panel_draw_text_box(g, cr, "My Devices",
@@ -378,12 +405,6 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                         st->focus == TR_FOCUS_PUBLIC_SERVER_KEY, st->focus_select_all,
                         hovered.kind == TR_HIT_PUBLIC_SERVER_KEY, &f_mono, pal);
 
-        tr_panel_draw_text_box(g, cr, "Password", lx, l->public_password_box.y, 82.0, 28.0, &f_hint, pal->fg_secondary);
-        draw_text_field(g, cr, l->public_password_box, st->public_password,
-                        "Auto-generated if empty", true,
-                        st->focus == TR_FOCUS_PUBLIC_PASSWORD, st->focus_select_all,
-                        hovered.kind == TR_HIT_PUBLIC_PASSWORD, &f_mono, pal);
-
         bool tls_hot = (hovered.kind == TR_HIT_PUBLIC_INSECURE_TLS);
         tr_panel_draw_checkbox(g, cr, l->public_insecure_box, st->public_insecure_tls, tls_hot, pal);
         tr_panel_draw_text_box(g, cr, "Skip TLS verification",
@@ -397,7 +418,7 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
         tr_panel_draw_primary_btn_chrome(g, cr, l->public_save_btn, 8.0, s_bg, pal);
         tr_text_style_t f_sbtn = f_btn;
         f_sbtn.align = TR_PANGO_ALIGN_CENTER;
-        tr_panel_draw_text_box(g, cr, "Save & Connect", l->public_save_btn.x, l->public_save_btn.y,
+        tr_panel_draw_text_box(g, cr, "Save & Share", l->public_save_btn.x, l->public_save_btn.y,
                                l->public_save_btn.w, l->public_save_btn.h, &f_sbtn, pal->accent_fg);
         g->restore(cr);
         double pub_max_sc = tr_panel_max_scroll(l, 0);
