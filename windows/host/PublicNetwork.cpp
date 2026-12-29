@@ -219,8 +219,18 @@ bool savePublicConfig(const PublicConfig& cfg, std::string* err) {
 
 PublicIdentity loadPublicIdentity() {
     PublicIdentity ident;
+    const std::wstring path = publicIdentityPath();
     std::string raw;
-    if (!fs::readFileUtf8(publicIdentityPath(), raw)) return ident;
+    if (HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); f != INVALID_HANDLE_VALUE) {
+        char buf[4096];
+        DWORD got = 0;
+        while (raw.size() < 64 * 1024 && ReadFile(f, buf, sizeof(buf), &got, nullptr) && got > 0) {
+            raw.append(buf, got);
+        }
+        CloseHandle(f);
+    }
+    if (raw.empty()) return ident;
     auto doc = JsonDoc::parse(raw);
     if (!doc || !doc.isObject()) return ident;
     ident.deviceId = trimAscii(doc.root().str("deviceId"));
@@ -245,11 +255,11 @@ std::vector<PublicPeer> loadPublicViewerPeers(std::string_view serverUrl, const 
         });
         bucket["passwords"].forEachObject([&](std::string_view k, JsonVal v) {
             std::string pw = trimAscii(v.str());
-            if (!k.empty() && !pw.empty()) passwords.insert_or_assign(std::string(k), pw);
+            if (!k.empty() && !pw.empty()) passwords[std::string(k)] = pw;
         });
         bucket["removedIds"].forEachArray([&](JsonVal v) {
             std::string id = trimAscii(v.str());
-            if (!id.empty()) removed.insert_or_assign(id, true);
+            if (!id.empty()) removed[id] = true;
         });
     }
 
@@ -267,7 +277,7 @@ std::vector<PublicPeer> loadPublicViewerPeers(std::string_view serverUrl, const 
         if (rp.id.empty() || removed.find(rp.id) != nullptr) continue;
         PublicPeer p = rp;
         attachPw(p);
-        seen.insert_or_assign(p.id, true);
+        seen[p.id] = true;
         out.push_back(std::move(p));
     }
 
@@ -278,7 +288,7 @@ std::vector<PublicPeer> loadPublicViewerPeers(std::string_view serverUrl, const 
         p.name = id;
         p.online = false;
         attachPw(p);
-        seen.insert_or_assign(id, true);
+        seen[id] = true;
         out.push_back(std::move(p));
     }
     return out;
@@ -308,7 +318,7 @@ bool recordPublicViewerConnected(std::string_view serverUrl, std::string_view de
                 });
                 oldBucket["passwords"].forEachObject([&](std::string_view k, JsonVal v) {
                     std::string pw = trimAscii(v.str());
-                    if (!k.empty() && !pw.empty()) passwords.insert_or_assign(std::string(k), pw);
+                    if (!k.empty() && !pw.empty()) passwords[std::string(k)] = pw;
                 });
             }
         }
@@ -316,7 +326,7 @@ bool recordPublicViewerConnected(std::string_view serverUrl, std::string_view de
         if (recent.size() > 32) recent.resize(32);
         if (updatePassword) {
             if (password.empty()) passwords.erase(id);
-            else passwords.insert_or_assign(id, std::string(password));
+            else passwords[id] = std::string(password);
         }
 
         auto bucket = viewer.addObj(key.c_str());
@@ -352,7 +362,7 @@ bool removePublicViewerPeer(std::string_view serverUrl, std::string_view deviceI
                 });
                 oldBucket["passwords"].forEachObject([&](std::string_view k, JsonVal v) {
                     std::string pw = trimAscii(v.str());
-                    if (!k.empty() && k != id && !pw.empty()) passwords.insert_or_assign(std::string(k), pw);
+                    if (!k.empty() && k != id && !pw.empty()) passwords[std::string(k)] = pw;
                 });
             }
         }

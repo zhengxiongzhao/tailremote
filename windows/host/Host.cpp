@@ -131,7 +131,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     DirectMdnsAdvertiser directMdns;
     std::mutex publicAgentMutex;
     HANDLE publicAgentHandle = nullptr;
-    Clock::time_point publicAgentLastAttempt{};
+    std::chrono::steady_clock::time_point publicAgentLastAttempt{};
 
     auto& mutex = state.mutex;
     auto& net = state.net;
