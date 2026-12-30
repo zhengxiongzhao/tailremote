@@ -173,7 +173,7 @@ constexpr char kEnBlob[] =
     "Remove\0"
     "Refresh\0"
     "No devices found on this server.\0"
-    "Remove {name} from My Devices?\0";
+    "Clear history and saved password for {name}?\0";
 
 #include "I18nLocales.inc"
 
@@ -307,7 +307,7 @@ std::wstring tr(std::string_view lang, Key key) {
         case Key::PublicRemoveBtn: return L"删除";
         case Key::PublicRefreshBtn: return L"刷新";
         case Key::PublicMyDevicesEmpty: return L"当前服务器暂无设备。";
-        case Key::PublicRemoveConfirmFmt: return L"确定从我的设备中删除 {name} 吗？";
+        case Key::PublicRemoveConfirmFmt: return L"确定清除 {name} 的连接记录和已保存密码吗？";
         default: break;
         }
     }

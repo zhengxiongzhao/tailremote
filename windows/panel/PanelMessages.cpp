@@ -362,7 +362,10 @@ LRESULT handlePanelAppMessage(HWND w, UINT msg, WPARAM a, LPARAM b) {
         std::unique_ptr<std::vector<tv::PublicPeer>> list((std::vector<tv::PublicPeer> *)b);
         pubPeersLoading = false;
         if (!window || !IsWindow(w)) return 0;
-        if (list) pubPeers = std::move(*list);
+        if (list) {
+            std::erase_if(*list, [](const auto& peer) { return peer.id == model.publicDeviceId; });
+            pubPeers = std::move(*list);
+        }
         render(true);
         return 0;
     }

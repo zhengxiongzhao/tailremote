@@ -9,7 +9,7 @@ std::vector<int> visibleInteractiveIds() {
     std::vector<int> ids{TabTailscale, TabDirect, TabPublic, WinMinBtn, WinCloseBtn, Copy, TsOpenConsole, TsGetTailscale,
                          TsCopyAiBtn, DirPortPill, DirToggle, DirCopyAiBtn, DirAddrCombo, DirCopyBtn, DirResetBtn,
                          PubHostActionBtn, PubConnectBtn, PubPasteBtn, PubRefreshBtn, PubToggle, PubInsecureTls,
-                         PubSaveBtn, PubRemoveConfirmBtn, PubRemoveCancelBtn};
+                         PubServerCopyBtn, PubSaveBtn, PubServerPasteBtn, PubRemoveConfirmBtn, PubRemoveCancelBtn};
     for (int id = FirstPeer; id < int(controls.size()); ++id) ids.push_back(id);
     ids.insert(ids.end(), {FooterVersion, RemoteUnlock, Login});
     std::erase_if(ids, [](int id) { return id < 0 || id >= int(controls.size()) || !controls[id].visible; });

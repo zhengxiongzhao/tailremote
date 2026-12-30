@@ -1143,10 +1143,7 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
             }
             for (int i = 0; i < p->state.public_peer_count; ++i) {
                 if (strcmp(p->state.public_peers[i].id, p->state.public_remove_id) == 0) {
-                    for (int j = i; j + 1 < p->state.public_peer_count; ++j) {
-                        p->state.public_peers[j] = p->state.public_peers[j + 1];
-                    }
-                    p->state.public_peer_count--;
+                    p->state.public_peers[i].is_recent = false;
                     break;
                 }
             }
@@ -1210,6 +1207,29 @@ void tr_panel_handle_click(tr_wl_panel_t *p, tr_hit_t hit) {
     case TR_HIT_PUBLIC_TOGGLE:
         action_public_apply(p, !p->state.public_enabled);
         break;
+    case TR_HIT_PUBLIC_SERVER_COPY: {
+        if (!is_valid_server_url(p->state.public_server_url)) {
+            tr_panel_show_toast(p, "Enter a valid server URL", 1800);
+            break;
+        }
+        char text[512];
+        snprintf(text, sizeof(text), "Server: %s\nServer Key: %s", p->state.public_server_url, p->state.public_server_key);
+        pid_t pid = tr_omarchy_copy_text_spawn(text);
+        if (pid > 0) panel_track_clip_copy(p, pid, TR_CLIP_OP_PUBLIC_INFO, 0, NULL);
+        else tr_panel_show_toast(p, "Install wl-clipboard to copy", 2200);
+        break;
+    }
+    case TR_HIT_PUBLIC_SERVER_PASTE: {
+        char clip[512];
+        if (!tr_omarchy_paste_text(clip, sizeof(clip)) ||
+            !tr_panel_parse_server_info(clip, p->state.public_server_url, p->state.public_server_key)) {
+            tr_panel_show_toast(p, "No valid server URL in clipboard", 1800);
+            break;
+        }
+        p->state.public_dirty = true;
+        p->dirty = true;
+        break;
+    }
     case TR_HIT_PUBLIC_SAVE:
         action_public_apply(p, true);
         break;

@@ -542,7 +542,7 @@ void copyPublicHostInfo() {
     render(true);
 }
 
-void pastePublicDeviceInfo() {
+static std::wstring readPublicClipboard() {
     std::wstring clip;
     if (OpenClipboard(window)) {
         if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
@@ -553,6 +553,11 @@ void pastePublicDeviceInfo() {
         }
         CloseClipboard();
     }
+    return clip;
+}
+
+void pastePublicDeviceInfo() {
+    auto clip = readPublicClipboard();
     std::string id, pw, url;
     if (!tv::parsePublicDeviceInfo(utf8(clip), id, pw, url)) {
         pubViewerError = T(tv::i18n::Key::PublicPasteEmpty);
@@ -719,6 +724,27 @@ void activate(int id) {
     case PubInsecureTls: {
         pubInsecureTls = !pubInsecureTls;
         pubServerDirty = true;
+        render(true);
+        return;
+    }
+    case PubServerCopyBtn:
+        if (!tv::isValidPublicServerUrl(utf8(pubServerUrl)) || pubServerUrl.find_first_of(L"@?#\r\n") != std::wstring::npos) {
+            MessageBeep(MB_ICONWARNING);
+            return;
+        }
+        copyTextToClipboard(L"Server: " + pubServerUrl + L"\r\nServer Key: " + pubServerKey, 15, 1600);
+        return;
+    case PubServerPasteBtn: {
+        std::string url, key;
+        if (!tv::parsePublicServerInfo(utf8(readPublicClipboard()), url, key)) {
+            MessageBeep(MB_ICONWARNING);
+            return;
+        }
+        pubServerDirty = true;
+        pubServerUrl = tv::i18n::toWide(url);
+        pubServerKey = tv::i18n::toWide(key);
+        SetWindowTextW(pubServerUrlHwnd, pubServerUrl.c_str());
+        SetWindowTextW(pubServerKeyHwnd, pubServerKey.c_str());
         render(true);
         return;
     }

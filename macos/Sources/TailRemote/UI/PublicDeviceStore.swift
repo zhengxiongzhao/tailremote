@@ -11,7 +11,6 @@ struct PublicDeviceStore {
     }
 
     var recent: [String] { defaults.stringArray(forKey: "public.recent." + server) ?? [] }
-    var removed: [String] { defaults.stringArray(forKey: "public.removed." + server) ?? [] }
 
     private func query(_ id: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
@@ -33,7 +32,6 @@ struct PublicDeviceStore {
 
     func connected(_ id: String, newPassword: String?) -> Bool {
         defaults.set([id] + recent.filter { $0 != id }.prefix(49), forKey: "public.recent." + server)
-        defaults.set(removed.filter { $0 != id }, forKey: "public.removed." + server)
         guard let newPassword else { return true }
         let item = query(id)
         let value = [kSecValueData as String: Data(newPassword.utf8)]
@@ -48,7 +46,6 @@ struct PublicDeviceStore {
         let status = SecItemDelete(query(id) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { return false }
         defaults.set(recent.filter { $0 != id }, forKey: "public.recent." + server)
-        if !removed.contains(id) { defaults.set(removed + [id], forKey: "public.removed." + server) }
         return true
     }
 }

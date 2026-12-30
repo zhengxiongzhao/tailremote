@@ -84,6 +84,7 @@ enum ID {
     PubRemoveConfirmBtn = 42,
     PubRemoveCancelBtn = 43,
     TsGetTailscale = 44,
+    PubServerCopyBtn, PubServerPasteBtn,
     StatusLabel, SectionLabel, HostLabel, HintLabel, DirectTitle, DirectSubtitle, NoInterface,
     PeersTitle, EmptyLabel, FirstPeer
 };

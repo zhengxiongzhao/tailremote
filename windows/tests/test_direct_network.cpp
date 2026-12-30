@@ -415,6 +415,11 @@ int main() {
         CHECK(id == "123456789" && pw == "DEMO123456" && url == "https://relay.example.com");
         CHECK(parsePublicDeviceInfo("Server: https://r.example.com\nDevice ID: 123456789\nPassword: -", id, pw, url));
         CHECK(id == "123456789" && pw.empty() && url == "https://r.example.com");
+        std::string key;
+        CHECK(parsePublicServerInfo("Server: https://relay.example.com:8443\r\nServer Key: test:abc=+\r\nPassword: ignored", url, key));
+        CHECK(url == "https://relay.example.com:8443" && key == "test:abc=+");
+        CHECK(!parsePublicServerInfo("Password: invalid", url, key) && key == "test:abc=+");
+        CHECK(parsePublicServerInfo("https://relay.example.com", url, key) && key.empty());
         CHECK(!parsePublicDeviceInfo("hello world", id, pw, url));
     }
 

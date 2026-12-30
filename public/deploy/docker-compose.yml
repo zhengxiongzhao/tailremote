@@ -7,6 +7,7 @@ services:
     environment:
       TR_PUBLIC_IP: ${TR_PUBLIC_IP:?set TR_PUBLIC_IP to your VPS public IP}
       TR_SERVER_KEY: ${TR_SERVER_KEY:-}
+      TR_SHARE_DEVICES: ${TR_SHARE_DEVICES:-false}
       TR_ADMIN_KEY: ${TR_ADMIN_KEY:-}
     ports:
       - "40000-40199:40000-40199/udp"

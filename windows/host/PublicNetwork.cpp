@@ -131,6 +131,26 @@ bool isValidPublicServerUrl(std::string_view url) {
     return false;
 }
 
+bool parsePublicServerInfo(std::string_view text, std::string& url, std::string& key) {
+    std::string address, secret;
+    while (!text.empty()) {
+        size_t end = text.find_first_of("\r\n");
+        auto line = trimAscii(text.substr(0, end));
+        text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+        if (isValidPublicServerUrl(line)) { address = line; continue; }
+        size_t colon = std::min(line.find(':'), line.find("："));
+        if (colon == std::string::npos) continue;
+        auto label = toLowerAscii(trimAscii(line.substr(0, colon)));
+        auto val = trimAscii(line.substr(colon + (line[colon] == ':' ? 1 : 3)));
+        if (label == "server" || label == "server url" || label == "服务器地址" || label == "服务器") address = val;
+        if (label == "server key" || label == "tr_server_key" || label == "服务器密钥" || label == "服务端密钥") secret = val;
+    }
+    if (!isValidPublicServerUrl(address) || address.find_first_of("@?#\t") != std::string::npos) return false;
+    url = address;
+    key = secret;
+    return true;
+}
+
 bool parsePublicDeviceInfo(std::string_view text, std::string& outId, std::string& outPw, std::string& outUrl) {
     outId.clear();
     outPw.clear();
@@ -244,22 +264,12 @@ std::vector<PublicPeer> loadPublicViewerPeers(std::string_view serverUrl, const 
     auto viewer = doc.root()["publicViewer"];
     auto bucket = viewer.isObject() ? viewer[key] : JsonVal{};
 
-    std::vector<std::string> recentIds;
     tv::FlatMap<std::string, std::string> passwords;
-    tv::FlatMap<std::string, bool> removed;
 
     if (bucket.isObject()) {
-        bucket["recentIds"].forEachArray([&](JsonVal v) {
-            std::string id = trimAscii(v.str());
-            if (!id.empty()) recentIds.push_back(id);
-        });
         bucket["passwords"].forEachObject([&](std::string_view k, JsonVal v) {
             std::string pw = trimAscii(v.str());
             if (!k.empty() && !pw.empty()) passwords[std::string(k)] = pw;
-        });
-        bucket["removedIds"].forEachArray([&](JsonVal v) {
-            std::string id = trimAscii(v.str());
-            if (!id.empty()) removed[id] = true;
         });
     }
 
@@ -274,23 +284,13 @@ std::vector<PublicPeer> loadPublicViewerPeers(std::string_view serverUrl, const 
     };
 
     for (const auto& rp : remotePeers) {
-        if (rp.id.empty() || removed.contains(rp.id)) continue;
+        if (rp.id.empty() || seen.contains(rp.id)) continue;
         PublicPeer p = rp;
         attachPw(p);
         seen[p.id] = true;
         out.push_back(std::move(p));
     }
 
-    for (const auto& id : recentIds) {
-        if (seen.contains(id) || removed.contains(id)) continue;
-        PublicPeer p;
-        p.id = id;
-        p.name = id;
-        p.online = false;
-        attachPw(p);
-        seen[id] = true;
-        out.push_back(std::move(p));
-    }
     return out;
 }
 
@@ -391,7 +391,7 @@ bool fetchPublicPeers(std::string_view serverUrl, std::string_view serverKey, bo
     std::wstring hdrs = L"Accept: application/json\r\n";
     std::string key = trimAscii(serverKey);
     if (!key.empty()) {
-        hdrs += L"Authorization: Bearer " + i18n::toWide(key) + L"\r\n";
+        hdrs += L"X-TR-Key: " + i18n::toWide(key) + L"\r\n";
     }
     http::RequestOptions opts;
     opts.method = L"GET";
@@ -409,7 +409,11 @@ bool fetchPublicPeers(std::string_view serverUrl, std::string_view serverKey, bo
         if (err) *err = "Invalid server response";
         return false;
     }
-    JsonVal arr = doc.isArray() ? doc.root() : doc.root()["peers"];
+    JsonVal arr = doc.root()["devices"];
+    if (!arr.isArray()) {
+        if (err) *err = "Invalid device list";
+        return false;
+    }
     arr.forEachArray([&](JsonVal item) {
         if (!item.isObject()) return;
         PublicPeer p;
@@ -417,7 +421,7 @@ bool fetchPublicPeers(std::string_view serverUrl, std::string_view serverKey, bo
         p.name = trimAscii(item.str("name"));
         if (p.name.empty()) p.name = p.id;
         p.platform = trimAscii(item.str("platform"));
-        p.online = item.boolean("online", true);
+        p.online = item.boolean("online", false);
         if (!p.id.empty()) outPeers.push_back(std::move(p));
     });
     return true;

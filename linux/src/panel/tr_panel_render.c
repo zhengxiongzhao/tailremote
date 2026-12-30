@@ -413,6 +413,12 @@ void tr_panel_render(const tr_gfx_t *g, cairo_t *cr, double scale_x, double scal
                                185.0, l->public_insecure_hit.h, &f_hint,
                                tls_hot ? pal->fg : pal->fg_secondary);
 
+        tr_panel_draw_secondary_btn(g, cr, l->public_server_copy_btn, "Copy", false,
+                                    hovered.kind == TR_HIT_PUBLIC_SERVER_COPY,
+                                    pressed.kind == TR_HIT_PUBLIC_SERVER_COPY, &f_pbtn, pal);
+        tr_panel_draw_secondary_btn(g, cr, l->public_server_paste_btn, "Paste", false,
+                                    hovered.kind == TR_HIT_PUBLIC_SERVER_PASTE,
+                                    pressed.kind == TR_HIT_PUBLIC_SERVER_PASTE, &f_pbtn, pal);
         bool s_hot = (hovered.kind == TR_HIT_PUBLIC_SAVE);
         bool s_prs = (pressed.kind == TR_HIT_PUBLIC_SAVE);
         tr_rgba_t s_bg = s_prs ? pal->accent_press : s_hot ? pal->accent_hover : pal->accent;

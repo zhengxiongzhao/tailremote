@@ -37,20 +37,49 @@ TailRemote 公网模式允许在无 Tailscale 组网的环境下，通过自建�
 | --- | --- |
 | **本机信息 (This Device)** | 显示本机 9 位数字设备 ID 与访问密码。密码框获得焦点时按钮切换为 **保存**，保存并失焦后切换为 **复制**，一键复制服务器地址、设备 ID 与密码。 |
 | **连接远程设备 (Connect to Remote Device)** | 输入远程设备 ID 与访问密码直接发起连接。支持点击 **粘贴** 按钮自动解析剪贴板中的本机信息并填充，再点击 **连接** 打开远程会话。 |
-| **我的设备 (My Devices)** | 展示当前服务器在线设备及最近连接过的历史设备，支持一键直连（自动复用已保存密码）、刷新列表与删除记录。 |
+| **我的设备 (My Devices)** | 服务器开启共享后，列出除本机外的所有登记设备，标明在线或离线。清除本机记录会删除保存的密码，服务器登记的设备仍会显示。 |
 | **公网服务器 (Public Server)** | 配置服务器地址、服务端密钥、跳过 TLS 证书校验（适用于自签名证书或纯 IP）以及服务开关。 |
 
 ---
 
 ## 二、服务端部署 (`tailremote-server`)
 
-服务端为单个 Go 编译的静态二进制文件，建议部署在具备公网 IP 的 Linux 服务器上，并通过 Caddy 或 Nginx 提供 HTTPS 反向代理。
+在有公网 IP 的 Linux 服务器上，直接安装 [GitHub Release](https://github.com/zhengxiongzhao/tailremote/releases/latest) 提供的服务端程序。以下示例使用 systemd 管理服务，通过 Caddy 或 Nginx 提供 HTTPS。
 
-### 1. 编译服务端
+### 1. 用 wget 下载最新版（Latest）
+
+**按服务器架构二选一**。不确定时运行 `uname -m`。以下链接始终指向最新正式版，无需填写版本号。请在空目录中下载。
+
+**Linux AMD64（`x86_64`，Intel / AMD）**
 
 ```bash
-cd public
-GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o tailremote-server ./cmd/tailremote-server
+wget https://github.com/zhengxiongzhao/tailremote/releases/latest/download/tailremote-server-linux-amd64
+```
+
+**Linux ARM64（`aarch64` / `arm64`）**
+
+```bash
+wget https://github.com/zhengxiongzhao/tailremote/releases/latest/download/tailremote-server-linux-arm64
+```
+
+**校验文件**：下载 [SHA256SUMS](https://github.com/zhengxiongzhao/tailremote/releases/latest/download/SHA256SUMS)，运行下面的命令。只有所下载的文件显示 `OK` 才继续。
+
+```bash
+wget https://github.com/zhengxiongzhao/tailremote/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+**安装**：只运行对应架构的一条命令。两个版本的安装路径均为 `/usr/local/bin/tailremote-server`。
+
+| 服务器架构 | 安装命令 |
+| --- | --- |
+| AMD64 | `sudo install -m 0755 tailremote-server-linux-amd64 /usr/local/bin/tailremote-server` |
+| ARM64 | `sudo install -m 0755 tailremote-server-linux-arm64 /usr/local/bin/tailremote-server` |
+
+首次部署时，创建存放设备注册信息的目录：
+
+```bash
+sudo install -d -m 0700 /var/lib/tailremote-server
 ```
 
 ### 2. 启动参数与环境变量
@@ -61,11 +90,19 @@ GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o tailremote-server
 | `-public-ip` | 写入 WebRTC SDP 的公网 IP（缺省时自动探测） | `<your-public-ip>` |
 | `-udp-min` / `-udp-max` | WebRTC 中继 UDP 端口范围 | `31117` / `31120` |
 | `-state` | 设备注册状态持久化文件路径 | `/var/lib/tailremote-server/state.json` |
-| `TR_SERVER_KEY` | 服务端访问密钥（可选，建议生产环境配置） | `<your-server-key>` |
+| `TR_SERVER_KEY` | 设备注册和查询「我的设备」使用的共享密钥 | `<your-server-key>` |
+| `TR_ADMIN_KEY` | 管理设备的独立密钥，请勿分发给客户端 | `<your-admin-key>` |
+| `TR_SHARE_DEVICES` / `-share-devices` | 是否向持有共享密钥的客户端列出设备，默认关闭 | `true` 或 `false` |
+
+**设备列表共享**（需使用包含此开关的新版 Release，`v2.5.1-public.1` 尚不支持）。修改 systemd 环境变量后，执行 `sudo systemctl daemon-reload` 和 `sudo systemctl restart tailremote-server`，然后在客户端刷新「我的设备」。
+
+- `false` 时，使用正确共享密钥请求 `GET /_api/peers` 返回 `{"devices":[]}`，本机连接历史也不会补入列表。仍可用 ID 和密码连接。
+- `true` 时，客户端显示除自己外的全部登记设备，标注在线或离线。请仅在信任所有持有共享密钥的用户时开启。
+- `GET /_api/devices` 供管理员盘点设备。新版未配置 `TR_ADMIN_KEY` 时禁用管理接口。请为管理员单独设置密钥。
 
 ### 3. systemd 服务示例
 
-创建 `/etc/systemd/system/tailremote-server.service`：
+创建 `/etc/systemd/system/tailremote-server.service`，将两个密钥占位符替换为不同的随机值。只将 `TR_SERVER_KEY` 填入客户端。
 
 ```ini
 [Unit]
@@ -76,6 +113,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 Environment="TR_SERVER_KEY=<your-server-key>"
+Environment="TR_ADMIN_KEY=<your-admin-key>"
+Environment="TR_SHARE_DEVICES=false"
 ExecStart=/usr/local/bin/tailremote-server \
   -listen 127.0.0.1:17443 \
   -udp-min 31117 \
@@ -93,6 +132,7 @@ WantedBy=multi-user.target
 ```bash
 sudo systemctl daemon-reload
 sudo systemctl enable --now tailremote-server
+sudo systemctl is-active tailremote-server
 ```
 
 ### 4. 防火墙与反向代理
@@ -158,6 +198,10 @@ cd windows
 2. 在 **公网服务器** 卡片中填写服务器地址（例如 `https://relay.example.com`）与服务端密钥（如服务端未设置密钥可留空）。
 3. 若服务端使用自签名证书或直接使用 IP 地址，请勾选 **跳过 TLS 证书校验**。
 4. 点击 **保存并共享**，等待状态变为 **已上线 / Online**，上方 **本机信息** 会显示分配的 9 位设备 ID 与访问密码。
+
+在另一台电脑上配置同一台服务器时，点击 **公网服务器** 卡片中的 **复制**，再到另一台电脑的同一卡片点击 **粘贴**。核对地址后点击 **保存并共享**。也可以只粘贴服务器地址，此时会清空原密钥。
+
+复制内容包含服务器地址和明文共享密钥。请只通过可信渠道传递，用完后清空剪贴板。本机访问密码和跳过 TLS 校验的设置不会一同复制。
 
 ### 2. 修改本机访问密码
 

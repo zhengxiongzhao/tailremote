@@ -417,7 +417,9 @@ void layout() {
         pubServerUrlBoxRect = box(innerX, c4Top + 50 - MulDiv(scrollY, 9600, dpi * textScale), innerW, 30);
         pubServerKeyBoxRect = box(innerX, c4Top + 88 - MulDiv(scrollY, 9600, dpi * textScale), innerW, 30);
         putScrollable(PubInsecureTls, innerX, c4Top + 126, innerW, 22);
+        putScrollable(PubServerCopyBtn, width / 2 - 146, c4Top + 154, 68, 30);
         putScrollable(PubSaveBtn, (width - 140) / 2, c4Top + 154, 140, 30);
+        putScrollable(PubServerPasteBtn, width / 2 + 78, c4Top + 154, 68, 30);
         pubTotalBottomDip = c4Top + c4H + 16;
     } else {
         pubThisDeviceRect = pubConnectCardRect = pubDevicesCardRect = pubServerCardRect = RECT{};
@@ -713,6 +715,8 @@ void render(bool forceLayout) {
     showIfChanged(PubToggle, showPub);
     showIfChanged(PubInsecureTls, showPub);
     showIfChanged(PubSaveBtn, showPub);
+    showIfChanged(PubServerCopyBtn, showPub);
+    showIfChanged(PubServerPasteBtn, showPub);
     showIfChanged(PubRemoveConfirmBtn, showPub && !pubRemoveId.empty());
     showIfChanged(PubRemoveCancelBtn, showPub && !pubRemoveId.empty());
 
@@ -723,6 +727,8 @@ void render(bool forceLayout) {
     enableIfChanged(PubToggle, showPub && !pubBusy);
     enableIfChanged(PubInsecureTls, showPub && !pubBusy);
     enableIfChanged(PubSaveBtn, showPub && !pubBusy);
+    enableIfChanged(PubServerCopyBtn, showPub && !pubBusy);
+    enableIfChanged(PubServerPasteBtn, showPub && !pubBusy);
     enableIfChanged(PubRemoveConfirmBtn, showPub && !pubRemoveId.empty());
     enableIfChanged(PubRemoveCancelBtn, showPub && !pubRemoveId.empty());
 

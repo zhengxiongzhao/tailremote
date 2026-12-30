@@ -81,6 +81,15 @@ int main(void) {
     assert(connects == 1 && removes == 2);
     double scroll = tr_panel_max_content_scroll(&l);
     assert(scroll > 0);
+    char key[128];
+    assert(tr_panel_parse_server_info("Server: https://example.org:8443\r\nServer Key: demo:abc=+\r\nPassword: ignore", purl, key));
+    assert(!strcmp(purl, "https://example.org:8443") && !strcmp(key, "demo:abc=+"));
+    assert(!tr_panel_parse_server_info("Password: invalid", purl, key) && !strcmp(key, "demo:abc=+"));
+    assert(tr_panel_parse_server_info("https://example.org", purl, key) && !key[0]);
+    assert(tr_panel_hit_test(&l, &st, scroll, l.public_server_copy_btn.x + 8,
+                             l.public_server_copy_btn.y + 8 - scroll).kind == TR_HIT_PUBLIC_SERVER_COPY);
+    assert(tr_panel_hit_test(&l, &st, scroll, l.public_server_paste_btn.x + 8,
+                             l.public_server_paste_btn.y + 8 - scroll).kind == TR_HIT_PUBLIC_SERVER_PASTE);
     double x = l.public_save_btn.x + 10;
     double y = l.public_save_btn.y + 10 - scroll;
     assert(y < l.footer.y);

@@ -254,6 +254,8 @@ typedef enum {
     TR_HIT_PUBLIC_SERVER_URL,
     TR_HIT_PUBLIC_SERVER_KEY,
     TR_HIT_PUBLIC_INSECURE_TLS,
+    TR_HIT_PUBLIC_SERVER_COPY,
+    TR_HIT_PUBLIC_SERVER_PASTE,
     TR_HIT_PUBLIC_SAVE,
     TR_HIT_PUBLIC_COPY,
     TR_HIT_PUBLIC_REMOVE_BACKDROP,
@@ -324,6 +326,7 @@ typedef struct {
     tr_rect_t public_key_box;
     tr_rect_t public_insecure_hit;
     tr_rect_t public_insecure_box;
+    tr_rect_t public_server_copy_btn, public_server_paste_btn;
     tr_rect_t public_save_btn;
     tr_rect_t public_copy_btn;
     tr_rect_t public_remove_card;
@@ -367,6 +370,7 @@ double tr_panel_max_content_scroll(const tr_layout_t *l);
 bool tr_panel_scrollbar(const tr_layout_t *l, double scroll_y, tr_rect_t *track, tr_rect_t *thumb);
 tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
                            double scroll_y, double x, double y);
+bool tr_panel_parse_server_info(const char *text, char url[256], char key[128]);
 bool tr_panel_parse_public_info(const char *text,
                                 char *out_id, size_t id_cap,
                                 char *out_pw, size_t pw_cap,

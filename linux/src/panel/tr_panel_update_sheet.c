@@ -319,14 +319,14 @@ void tr_panel_draw_public_remove_sheet(const tr_gfx_t *g, cairo_t *cr,
 
     double pad = 18.0;
     char title[112];
-    snprintf(title, sizeof(title), "Remove %s?",
+    snprintf(title, sizeof(title), "Clear history for %s?",
              st->public_remove_name[0] ? st->public_remove_name : st->public_remove_id);
     tr_panel_draw_text_box(g, cr, title, card.x + pad, card.y + pad, card.w - 2.0 * pad, 22.0, &f_title, pal->fg);
 
     double notes_y = card.y + pad + 30.0;
     double notes_h = l->public_remove_confirm_btn.y - notes_y - 12.0;
     draw_wrapped_text(g, cr,
-                      "This removes the saved password and hides the device until you connect to it by ID again.",
+                      "Saved password and history will be cleared. Registered devices stay visible.",
                       card.x + pad, notes_y, card.w - 2.0 * pad, notes_h,
                       &f_notes, pal->fg_secondary);
 

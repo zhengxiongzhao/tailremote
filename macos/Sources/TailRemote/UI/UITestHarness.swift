@@ -152,11 +152,14 @@ enum UITestHarness {
         check(!vc.permissionsBanner.view.isHidden && vc.shareCard.isHidden, "smoke-perms")
         check(!vc.titlebarTabsContainer.isHidden, "smoke-tabs-visible-without-perms")
         let store = PublicDeviceStore("https://" + UUID().uuidString + ".invalid")
+        model.publicDeviceID = "111111111"
+        UserDefaults.standard.set(["987654321"], forKey: "public.removed." + store.server)
         model.publicConfig.serverURL = store.server
         var loadedDevices = false
         vc.fetchPublicPeers = { _ in
             loadedDevices = true
-            return [PublicPeer(id: "123456789", name: "Studio", online: true),
+            return [PublicPeer(id: model.publicDeviceID, name: "Self", online: true),
+                    PublicPeer(id: "123456789", name: "Studio", online: true),
                     PublicPeer(id: "987654321", name: String(repeating: "Laptop ", count: 10), online: false)]
         }
         check(vc.publicTabBtn.control.accessibilityPerformPress(), "smoke-tab-public-no-perms")
@@ -225,6 +228,12 @@ enum UITestHarness {
         let hostRect = vc.hostCard.convert(vc.hostCard.bounds, to: nil)
         let viewerRect = vc.remoteID.convert(vc.remoteID.bounds, to: nil)
         check(hostRect.minY > viewerRect.maxY, "smoke-host-above-viewer")
+        let serverText = "Server: https://example.org:8443\nServer Key: demo:abc=+"
+        vc.readClipboard = { serverText + "\nPassword: ignored" }
+        check(vc.publicCard.pasteButton.accessibilityPerformPress() && vc.publicCard.clipboardText == serverText, "smoke-server-roundtrip")
+        check(!vc.publicCard.pasteServer("Password: bad") && vc.publicCard.clipboardText == serverText, "smoke-server-invalid")
+        check(vc.publicCard.pasteServer("https://example.org") && vc.publicCard.serverKeyField.stringValue.isEmpty, "smoke-server-clear-key")
+        vc.publicCard.serverURLField.stringValue = store.server
         let saveRect = vc.publicCard.saveButton.convert(vc.publicCard.saveButton.bounds, to: vc.publicCard.view)
         check(abs(saveRect.midX - vc.publicCard.view.bounds.midX) < 1.5, "smoke-public-save-centered")
         let wideID = vc.remoteID.frame.width
@@ -260,14 +269,21 @@ enum UITestHarness {
         check(visibleActions(vc.peersCard).first?.accessibilityPerformPress() == true, "smoke-reconnect")
         pumpUntil { opened == ticket && vc.connectButton.isEnabled }
         check(opened == ticket, "smoke-auto-login")
+        let fetchShared = vc.fetchPublicPeers
+        vc.fetchPublicPeers = { _ in [] }
+        check(vc.tailscaleTabBtn.control.accessibilityPerformPress() && vc.publicTabBtn.control.accessibilityPerformPress(), "smoke-sharing-off-refresh")
+        pumpUntil { vc.peersCard.isHidden && !vc.emptyCard.isHidden }
+        check(!store.recent.isEmpty && vc.peersCard.isHidden && !vc.emptyCard.isHidden, "smoke-no-history-when-private")
+        vc.fetchPublicPeers = fetchShared
+        check(vc.tailscaleTabBtn.control.accessibilityPerformPress() && vc.publicTabBtn.control.accessibilityPerformPress(), "smoke-sharing-on-refresh")
+        pumpUntil { visibleActions(vc.peersCard).count == 3 }
         check(visibleActions(vc.peersCard)[1].accessibilityPerformPress(), "smoke-trash")
         guard let sheet = win.attachedSheet else { fail("smoke-confirm-removal") }
         win.endSheet(sheet, returnCode: .alertSecondButtonReturn)
-        pumpUntil(timeout: 2) { visibleActions(vc.peersCard).count == 1 }
-        check(store.recent.isEmpty && store.removed == ["123456789"] && visibleActions(vc.peersCard).count == 1, "smoke-remove")
+        pumpUntil(timeout: 2) { store.recent.isEmpty && win.attachedSheet == nil }
+        check(store.recent.isEmpty && visibleActions(vc.peersCard).count == 3, "smoke-remove")
         do { check(try store.password(for: "123456789") == nil, "smoke-password-deleted") }
         catch { fail("smoke-keychain") }
-        check(store.connected("123456789", newPassword: nil) && store.removed.isEmpty, "smoke-restore-device")
         UserDefaults.standard.removeObject(forKey: "public.recent." + store.server)
         UserDefaults.standard.removeObject(forKey: "public.removed." + store.server)
         opened = nil

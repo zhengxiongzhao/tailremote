@@ -32,6 +32,7 @@ struct PublicPeer {
 std::string generatePublicPassword(std::string* err = nullptr);
 std::string normalizePublicServerUrl(std::string_view raw);
 bool isValidPublicServerUrl(std::string_view url);
+bool parsePublicServerInfo(std::string_view text, std::string& url, std::string& key);
 bool parsePublicDeviceInfo(std::string_view text, std::string& outId, std::string& outPw, std::string& outUrl);
 
 std::wstring publicIdentityPath();

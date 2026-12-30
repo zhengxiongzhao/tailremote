@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/zhengxiongzhao/tailremote/public/server"
 )
@@ -16,13 +17,15 @@ func main() {
 	udpMin := flag.Int("udp-min", 40000, "first relay UDP port")
 	udpMax := flag.Int("udp-max", 40199, "last relay UDP port")
 	key := flag.String("key", os.Getenv("TR_SERVER_KEY"), "shared key agents must present (empty allows any agent to register)")
-	adminKey := flag.String("admin-key", os.Getenv("TR_ADMIN_KEY"), "admin API key for /_api/devices (defaults to -key)")
+	adminKey := flag.String("admin-key", os.Getenv("TR_ADMIN_KEY"), "admin API key for /_api/devices (empty disables admin access)")
 	state := flag.String("state", "tailremote-server.json", "file storing device registrations")
+	share := os.Getenv("TR_SHARE_DEVICES")
+	shareDevices := flag.Bool("share-devices", share == "1" || strings.EqualFold(share, "true"), "list registered devices for clients with the server key")
 	flag.Parse()
 
 	srv, err := server.New(server.Config{
 		PublicIP: net.ParseIP(*publicIP), UDPMin: *udpMin, UDPMax: *udpMax,
-		Key: *key, AdminKey: *adminKey, StatePath: *state, Logf: log.Printf,
+		ShareDevices: *shareDevices, Key: *key, AdminKey: *adminKey, StatePath: *state, Logf: log.Printf,
 	})
 	if err != nil {
 		log.Fatal(err)

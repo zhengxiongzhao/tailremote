@@ -37,8 +37,23 @@ func TestViewerHandoff(t *testing.T) {
 	if send("/_api/peers", "", nil).Code != 403 || send("/_api/devices", "group", nil).Code != 403 {
 		t.Fatal("device list authorization")
 	}
+	hidden := send("/_api/peers", "group", nil)
+	if hidden.Code != 200 || strings.TrimSpace(hidden.Body.String()) != `{"devices":[]}` {
+		t.Fatal("sharing disabled", hidden.Code, hidden.Body)
+	}
+	if admin := send("/_api/devices", "admin", nil); admin.Code != 200 || !strings.Contains(admin.Body.String(), "offline") {
+		t.Fatal("admin inventory unavailable")
+	}
+	s.cfg.AdminKey = ""
+	if send("/_api/devices", "group", nil).Code != 403 {
+		t.Fatal("registration key bypassed disabled sharing")
+	}
+	s.cfg.ShareDevices = true
+	if send("/_api/devices", "group", nil).Code != 403 {
+		t.Fatal("sharing must not grant admin access")
+	}
 	peers := send("/_api/peers", "group", nil)
-	if peers.Code != 200 || !strings.Contains(peers.Body.String(), "office") || !strings.Contains(peers.Body.String(), "offline") || strings.Contains(peers.Body.String(), "never disclose") {
+	if peers.Code != 200 || !strings.Contains(peers.Body.String(), `"online":true`) || !strings.Contains(peers.Body.String(), `"online":false`) || !strings.Contains(peers.Body.String(), "office") || !strings.Contains(peers.Body.String(), "offline") || strings.Contains(peers.Body.String(), "never disclose") {
 		t.Fatal(peers.Body)
 	}
 	issue := func() string {

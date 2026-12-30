@@ -666,8 +666,10 @@ final class PublicShareCard: NSObject {
     private let serverURLLabel = HubTheme.makeLabel("", size: 12, weight: .medium, color: .secondaryLabelColor)
     let serverURLField = NSTextField()
     private let serverKeyLabel = HubTheme.makeLabel("", size: 12, weight: .medium, color: .secondaryLabelColor)
-    private let serverKeyField = NSSecureTextField()
+    let serverKeyField = NSSecureTextField()
     private let insecureTLSCheckbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+    let copyButton = ModernButton(variant: .secondary, compact: true)
+    let pasteButton = ModernButton(variant: .secondary, compact: true)
     let saveButton = ModernButton(variant: .primary, compact: false)
 
     private var lastSyncedConfig: PublicServerConfig?
@@ -697,13 +699,14 @@ final class PublicShareCard: NSObject {
         saveButton.onClick = { [weak self] in self?.submit(enabled: true) }
         let buttonRow = NSView()
         buttonRow.translatesAutoresizingMaskIntoConstraints = false
-        buttonRow.addSubview(saveButton)
+        let actions = HubTheme.makeStack([copyButton, saveButton, pasteButton], orientation: .horizontal, alignment: .centerY, spacing: 8)
+        buttonRow.addSubview(actions)
         NSLayoutConstraint.activate([
-            saveButton.centerXAnchor.constraint(equalTo: buttonRow.centerXAnchor),
-            saveButton.topAnchor.constraint(equalTo: buttonRow.topAnchor),
-            saveButton.bottomAnchor.constraint(equalTo: buttonRow.bottomAnchor),
-            saveButton.leadingAnchor.constraint(greaterThanOrEqualTo: buttonRow.leadingAnchor),
-            saveButton.trailingAnchor.constraint(lessThanOrEqualTo: buttonRow.trailingAnchor)
+            actions.centerXAnchor.constraint(equalTo: buttonRow.centerXAnchor),
+            actions.topAnchor.constraint(equalTo: buttonRow.topAnchor),
+            actions.bottomAnchor.constraint(equalTo: buttonRow.bottomAnchor),
+            actions.leadingAnchor.constraint(greaterThanOrEqualTo: buttonRow.leadingAnchor),
+            actions.trailingAnchor.constraint(lessThanOrEqualTo: buttonRow.trailingAnchor)
         ])
 
         let formStack = HubTheme.makeStack(
@@ -743,6 +746,9 @@ final class PublicShareCard: NSObject {
         serverKeyLabel.stringValue = lang.t("public.serverKey")
         serverKeyField.placeholderString = lang.t("public.serverKeyPlaceholder")
         insecureTLSCheckbox.title = lang.t("public.insecureTLS")
+        copyButton.configure(title: lang.t("public.copyInfo"))
+        copyButton.toolTip = lang.t("public.copyServerHint")
+        pasteButton.configure(title: lang.t("public.paste"))
         saveButton.configure(title: lang.t("public.saveConnect"))
 
         if lastSyncedConfig != pub.config {
@@ -783,6 +789,36 @@ final class PublicShareCard: NSObject {
             password: lastSyncedConfig?.password ?? "",
             insecureTLS: insecureTLSCheckbox.state == .on
         )
+    }
+
+    var clipboardText: String? {
+        let draft = currentDraftConfig(enabled: false)
+        guard Self.validAddress(draft.serverURL) else { return nil }
+        return "Server: \(draft.serverURL)\nServer Key: \(draft.serverKey)"
+    }
+
+    private static func validAddress(_ text: String) -> Bool {
+        guard let url = URLComponents(string: text), ["https", "http"].contains(url.scheme?.lowercased()),
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil else { return false }
+        return !text.contains(where: \.isWhitespace)
+    }
+
+    func pasteServer(_ text: String) -> Bool {
+        var address = "", key = ""
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if Self.validAddress(line) { address = line; continue }
+            guard let colon = line.firstIndex(where: { $0 == ":" || $0 == "：" }) else { continue }
+            let label = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            let value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+            if ["server", "server url", "服务器", "服务器地址"].contains(label) { address = value }
+            if ["server key", "tr_server_key", "服务器密钥", "服务端密钥"].contains(label) { key = value }
+        }
+        guard Self.validAddress(address), !key.contains("\0") else { return false }
+        serverURLField.stringValue = address
+        serverKeyField.stringValue = key
+        return true
     }
 
     private func submit(enabled: Bool) {

@@ -74,9 +74,10 @@ static void drawControl(int id) {
         if (pressed) topC = RGB(std::max(0, int(GetRValue(topC)) - 18), std::max(0, int(GetGValue(topC)) - 18), std::max(0, int(GetBValue(topC)) - 18));
         fillGradientButton(0.0f, 0.0f, float(bw), float(bh), pxf(8.0f), topC, topC, hot ? 0.2f : 0.12f);
         drawText(label, fmtSemiBold.Get(), 0.0f, 0.0f, float(bw), float(bh), accentText, DWRITE_TEXT_ALIGNMENT_CENTER);
-    } else if (id == PubPasteBtn || id == PubRefreshBtn || id == PubRemoveCancelBtn) {
+    } else if (id == PubServerCopyBtn || id == PubServerPasteBtn || id == PubPasteBtn || id == PubRefreshBtn || id == PubRemoveCancelBtn) {
         std::wstring label =
-            id == PubPasteBtn    ? T(tv::i18n::Key::PublicPasteBtn)
+            id == PubServerCopyBtn ? T(tv::i18n::Key::PublicCopyBtn)
+            : id == PubPasteBtn || id == PubServerPasteBtn ? T(tv::i18n::Key::PublicPasteBtn)
             : id == PubRefreshBtn ? T(tv::i18n::Key::PublicRefreshBtn)
                                  : T(tv::i18n::Key::VddCancelBtn);
         COLORREF fill = pressed ? tint : hot ? btnHover : card;
@@ -745,7 +746,9 @@ void paint() {
             drawInputBox(pubServerUrlBoxRect, pubServerUrlHwnd);
             drawInputBox(pubServerKeyBoxRect, pubServerKeyHwnd);
             drawControl(PubInsecureTls);
+            drawControl(PubServerCopyBtn);
             drawControl(PubSaveBtn);
+            drawControl(PubServerPasteBtn);
         } else {
             // Share This PC card with smooth animated height & Gaussian soft shadow
             float cardTopF = 82.0f;

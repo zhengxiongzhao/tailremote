@@ -661,20 +661,9 @@ static void refresh_public_peers(tr_panel_state_t *st, const tr_public_settings_
     } else {
         st->public_list_error = false;
     }
+    if (st->public_list_error || !data[0]) return;
     tr_public_viewer_lists_t lists;
     tr_public_viewer_load(cfg->server_url, &lists);
-    for (size_t i = 0; i < lists.recent_count && st->public_peer_count < TR_PUBLIC_MAX; ++i) {
-        const char *id = lists.recent[i];
-        if (!strcmp(id, st->public_device_id) ||
-            public_id_in_list(lists.removed, lists.removed_count, id)) {
-            continue;
-        }
-        tr_public_peer_t *row = &st->public_peers[st->public_peer_count++];
-        memset(row, 0, sizeof(*row));
-        snprintf(row->id, sizeof(row->id), "%s", id);
-        row->is_recent = true;
-    }
-    if (st->public_list_error || !data[0]) return;
     tr_jv_t *root = tr_json_parse(data, strlen(data));
     const tr_jv_t *items = tr_jv_get(root, "devices");
     for (size_t i = 0; i < tr_jv_len(items) && st->public_peer_count < TR_PUBLIC_MAX; ++i) {
@@ -682,17 +671,12 @@ static void refresh_public_peers(tr_panel_state_t *st, const tr_public_settings_
         const char *id = tr_jv_str(tr_jv_get(item, "id"), "");
         size_t n = strlen(id);
         if (n < 6 || n > 12 || strspn(id, "0123456789") != n ||
-            !strcmp(id, st->public_device_id) ||
-            public_id_in_list(lists.removed, lists.removed_count, id)) {
+            !strcmp(id, st->public_device_id)) {
             continue;
         }
-        int idx = 0;
-        while (idx < st->public_peer_count && strcmp(st->public_peers[idx].id, id)) ++idx;
-        if (idx == st->public_peer_count) {
-            memset(&st->public_peers[idx], 0, sizeof(st->public_peers[idx]));
-            ++st->public_peer_count;
-        }
-        tr_public_peer_t *peer = &st->public_peers[idx];
+        tr_public_peer_t *peer = &st->public_peers[st->public_peer_count++];
+        memset(peer, 0, sizeof(*peer));
+        peer->is_recent = public_id_in_list(lists.recent, lists.recent_count, id);
         memcpy(peer->id, id, n + 1);
         snprintf(peer->name, sizeof(peer->name), "%s", tr_jv_str(tr_jv_get(item, "name"), ""));
         peer->online = tr_jv_bool(tr_jv_get(item, "online"), false);

@@ -35,13 +35,14 @@ const (
 var idPattern = regexp.MustCompile(`^[0-9]{6,12}$`)
 
 type Config struct {
-	PublicIP  net.IP // address browsers use for media; written into SDP answers
-	UDPMin    int
-	UDPMax    int
-	Key       string // optional shared registration key (RustDesk-style); empty means open registration
-	AdminKey  string // optional admin API key; falls back to Key when empty
-	StatePath string // JSON file holding device ID -> secret hash; empty keeps it in memory
-	Logf      func(format string, args ...any)
+	ShareDevices bool
+	PublicIP     net.IP // address browsers use for media; written into SDP answers
+	UDPMin       int
+	UDPMax       int
+	Key          string // optional shared registration key (RustDesk-style); empty means open registration
+	AdminKey     string // independent admin API key
+	StatePath    string // JSON file holding device ID -> secret hash; empty keeps it in memory
+	Logf         func(format string, args ...any)
 }
 
 type knownRecord struct {
@@ -440,9 +441,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) isAdmin(r *http.Request) bool {
 	key := s.cfg.AdminKey
 	if key == "" {
-		key = s.cfg.Key
-	}
-	if key == "" {
 		return false
 	}
 	if equal(r.Header.Get("X-TR-Key"), key) {
@@ -497,6 +495,11 @@ func (s *Server) handleAPIDevices(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	w.Header().Set("Content-Type", "application/json")
+	if peers && !s.cfg.ShareDevices {
+		_ = json.NewEncoder(w).Encode(map[string]any{"devices": []deviceInfo{}})
+		return
+	}
 	s.mu.Lock()
 	list := make([]deviceInfo, 0, len(s.known))
 	for id, rec := range s.known {
@@ -525,7 +528,6 @@ func (s *Server) handleAPIDevices(w http.ResponseWriter, r *http.Request) {
 		}
 		return list[i].ID < list[j].ID
 	})
-	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"devices": list})
 }
 

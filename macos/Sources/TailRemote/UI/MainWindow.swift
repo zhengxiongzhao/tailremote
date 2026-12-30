@@ -427,12 +427,8 @@ final class HubViewController: NSViewController {
             guard !Task.isCancelled, let self else { return }
             let store = PublicDeviceStore(pub.config.serverURL)
             let ids = store.recent
-            let removed = Set(store.removed)
             var peers = result ?? []
-            for id in ids where !peers.contains(where: { $0.id == id }) {
-                peers.append(PublicPeer(id: id, name: nil, online: false))
-            }
-            peers.removeAll { $0.id == pub.deviceID || removed.contains($0.id) }
+            peers.removeAll { $0.id == pub.deviceID }
             peers.sort { (ids.firstIndex(of: $0.id) ?? Int.max) < (ids.firstIndex(of: $1.id) ?? Int.max) }
             devicesSpinner.stopAnimation(nil)
             devicesSpinner.isHidden = true
@@ -692,6 +688,22 @@ final class HubViewController: NSViewController {
         directCard.onSetPort = { [weak self] port, done in
             guard let self else { done(nil); return }
             self.model.setDirectPort(port, completion: done)
+        }
+        publicCard.copyButton.onClick = { [weak self] in
+            guard let self else { return }
+            guard let text = publicCard.clipboardText else { NSSound.beep(); return }
+            NSPasteboard.general.clearContents()
+            if NSPasteboard.general.setString(text, forType: .string) {
+                publicCard.copyButton.configure(title: AppLanguage.t("public.copied"))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                    self?.publicCard.copyButton.configure(title: AppLanguage.t("public.copyInfo"))
+                }
+            }
+        }
+        publicCard.pasteButton.onClick = { [weak self] in
+            guard let self else { return }
+            guard publicCard.pasteServer(readClipboard() ?? "") else { NSSound.beep(); return }
+            view.window?.makeFirstResponder(publicCard.saveButton)
         }
         publicCard.onSave = { [weak self] cfg in
             guard let self else { return }

@@ -353,6 +353,8 @@ void tr_panel_compute_layout(const tr_gfx_t *g, int w, int h, const tr_panel_sta
             l->share_card.x + floor((l->share_card.w - sbtn_w) * 0.5),
             by, sbtn_w, 32.0
         };
+        l->public_server_copy_btn = (tr_rect_t){ l->public_save_btn.x - 76, by, 68, 32 };
+        l->public_server_paste_btn = (tr_rect_t){ l->public_save_btn.x + sbtn_w + 8, by, 68, 32 };
         l->footer = (tr_rect_t){ ox, oy + content_h - (double)TR_FOOTER_H, content_w, (double)TR_FOOTER_H };
         goto layout_footer_controls;
     }
@@ -775,6 +777,14 @@ tr_hit_t tr_panel_hit_test(const tr_layout_t *l, const tr_panel_state_t *st,
             h.kind = TR_HIT_PUBLIC_INSECURE_TLS;
             return h;
         }
+        if (rect_contains(l->public_server_copy_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_SERVER_COPY;
+            return h;
+        }
+        if (rect_contains(l->public_server_paste_btn, x, y)) {
+            h.kind = TR_HIT_PUBLIC_SERVER_PASTE;
+            return h;
+        }
         if (rect_contains(l->public_save_btn, x, y)) {
             h.kind = TR_HIT_PUBLIC_SAVE;
             return h;
@@ -842,6 +852,30 @@ static char *trim_ascii_ws(char *s) {
         s[--len] = '\0';
     }
     return s;
+}
+
+bool tr_panel_parse_server_info(const char *text, char url[256], char key[128]) {
+    if (!text || strlen(text) >= 511) return false;
+    char buf[512], *address = NULL, *secret = "", *save = NULL;
+    strcpy(buf, text);
+    for (char *s = strtok_r(buf, "\r\n", &save); s; s = strtok_r(NULL, "\r\n", &save)) {
+        char *line = trim_ascii_ws(s);
+        if (starts_with_http(line)) { address = line; continue; }
+        char *sep = strpbrk(line, ":");
+        char *wide = strstr(line, "：");
+        if (wide && (!sep || wide < sep)) sep = wide;
+        if (!sep) continue;
+        char *value = trim_ascii_ws(sep + (sep == wide ? 3 : 1));
+        *sep = '\0';
+        char *label = trim_ascii_ws(line);
+        if (ascii_ieq(label, "server") || ascii_ieq(label, "server url") || !strcmp(label, "服务器地址") || !strcmp(label, "服务器")) address = value;
+        if (ascii_ieq(label, "server key") || ascii_ieq(label, "tr_server_key") || !strcmp(label, "服务器密钥") || !strcmp(label, "服务端密钥")) secret = value;
+    }
+    if (!address || !starts_with_http(address) || strlen(address) >= 256 || strlen(secret) >= 128 ||
+        strpbrk(address, " \t@?#") || !address[strcspn(address, ":") + 3]) return false;
+    strcpy(url, address);
+    strcpy(key, secret);
+    return true;
 }
 
 bool tr_panel_parse_public_info(const char *text,
@@ -990,7 +1024,9 @@ bool tr_panel_focus_target(const tr_layout_t *l, const tr_panel_state_t *st, int
         TARGET(TR_HIT_PUBLIC_SERVER_URL, l->public_server_box, true, -1);
         TARGET(TR_HIT_PUBLIC_SERVER_KEY, l->public_key_box, true, -1);
         TARGET(TR_HIT_PUBLIC_INSECURE_TLS, l->public_insecure_hit, true, -1);
+        TARGET(TR_HIT_PUBLIC_SERVER_COPY, l->public_server_copy_btn, true, -1);
         TARGET(TR_HIT_PUBLIC_SAVE, l->public_save_btn, true, -1);
+        TARGET(TR_HIT_PUBLIC_SERVER_PASTE, l->public_server_paste_btn, true, -1);
         goto footer_targets;
     }
     if (st->share_tab == TR_TAB_TAILSCALE) {
